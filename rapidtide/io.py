@@ -1002,6 +1002,11 @@ def savetocifti(
     None
         This function does not return anything; it saves the file to disk.
 
+    Raises
+    ------
+    KeyError
+        If the source header contains neither a brain model axis nor a parcels axis.
+
     Notes
     -----
     The function automatically detects whether the input CIFTI header contains a
@@ -1027,16 +1032,14 @@ def savetocifti(
     # find the ModelAxis from the input file
     modelaxis = None
     for theaxis in theciftiheader.matrix.mapped_indices:
-        if isinstance(theciftiheader.matrix.get_axis(theaxis), nib.cifti2.BrainModelAxis):
-            modelaxis = theaxis
-            parcellated = False
+        axis = theciftiheader.matrix.get_axis(theaxis)
+        if isinstance(axis, (nib.cifti2.BrainModelAxis, nib.cifti2.ParcelsAxis)):
+            modelaxis = axis
             if debug:
-                print("axis", theaxis, "is the BrainModelAxis")
-        elif isinstance(theciftiheader.matrix.get_axis(theaxis), nib.cifti2.ParcelsAxis):
-            modelaxis = theaxis
-            parcellated = True
-            if debug:
-                print("axis", theaxis, "is the ParcelsAxis")
+                print("axis", theaxis, "is the", type(axis).__name__)
+    if modelaxis is None:
+        raise KeyError("no ModelAxis found in source file - exiting")
+    parcellated = isinstance(modelaxis, nib.cifti2.ParcelsAxis)
 
     # process things differently for dscalar and dtseries files
     if isseries:
@@ -1051,11 +1054,8 @@ def savetocifti(
                 print("dtseries path: workingarray shape", workingarray.shape)
             theintent = "NIFTI_INTENT_CONNECTIVITY_DENSE_SERIES"
             theintentname = "ConnDenseSeries"
-        if modelaxis is not None:
-            seriesaxis = nib.cifti2.cifti2_axes.SeriesAxis(start, step, workingarray.shape[0])
-            axislist = [seriesaxis, theciftiheader.matrix.get_axis(modelaxis)]
-        else:
-            raise KeyError("no ModelAxis found in source file - exiting")
+        seriesaxis = nib.cifti2.cifti2_axes.SeriesAxis(start, step, workingarray.shape[0])
+        axislist = [seriesaxis, modelaxis]
     else:
         # make a proper scalar header
         if parcellated:
@@ -1071,11 +1071,8 @@ def savetocifti(
         if len(names) != workingarray.shape[0]:
             print("savetocifti - number of supplied names does not match array size - exiting.")
             sys.exit()
-        if modelaxis is not None:
-            scalaraxis = nib.cifti2.cifti2_axes.ScalarAxis(names)
-            axislist = [scalaraxis, theciftiheader.matrix.get_axis(modelaxis)]
-        else:
-            raise KeyError("no ModelAxis found in source file - exiting")
+        scalaraxis = nib.cifti2.cifti2_axes.ScalarAxis(names)
+        axislist = [scalaraxis, modelaxis]
     # now create the output file structure
     if debug:
         print("about to create cifti image - nifti header is:", theniftiheader)
@@ -1225,6 +1222,11 @@ def niftisplit(inputfile: str, outputroot: str, axis: int = 3) -> None:
         This function does not return any value. It writes the split slices
         as separate NIFTI files to disk.
 
+    Raises
+    ------
+    ValueError
+        If the data, image rank, or split axis is invalid.
+
     Notes
     -----
     - The function supports both 4D and 5D NIFTI files.
@@ -1270,6 +1272,8 @@ def niftisplit(inputfile: str, outputroot: str, axis: int = 3) -> None:
                     thisslice = infile_data[:, :, :, i : i + 1]
                 else:
                     raise ValueError("illegal axis")
+            else:
+                raise ValueError("NIfTI splitting requires a four- or five-dimensional image")
             savetonifti(thisslice, theheader, outputroot + str(i).zfill(4))
     else:
         raise ValueError("file contains no data!")
@@ -1315,6 +1319,11 @@ def niftimerge(
             - `infile_hdr`: The header from the last input file.
         If `returndata` is False, returns None.
 
+    Raises
+    ------
+    ValueError
+        If the input file list is empty.
+
     Notes
     -----
     - The function assumes all input files have compatible dimensions except
@@ -1330,6 +1339,7 @@ def niftimerge(
     >>> data, header = niftimerge(input_files, 'merged.nii', returndata=True)
     """
     inputdata = []
+    infile_hdr = None
     for thefile in inputlist:
         if debug:
             print("reading", thefile)
@@ -1340,6 +1350,8 @@ def niftimerge(
             )
         else:
             inputdata.append(infile_data + 0.0)
+    if infile_hdr is None:
+        raise ValueError("At least one input file is required")
     theheader = copy.deepcopy(infile_hdr)
     theheader["dim"][axis + 1] = len(inputdata)
     output_data = np.concatenate(inputdata, axis=axis)
@@ -3448,8 +3460,6 @@ def readbidstsv(
                         + thefileroot
                         + ".json.  This is not BIDS compliant."
                     )
-            else:
-                columnsource = "json"
             extrainfo = {}
             for key in d:
                 if not key in ["SamplingFrequency", "StartTime", "Columns"]:
@@ -3507,6 +3517,8 @@ def readbidstsv(
         if columns is None:
             columns = list(df.columns.values)
             columnsource = "tsv"
+        else:
+            columnsource = "json"
         if debug:
             print(
                 samplerate,

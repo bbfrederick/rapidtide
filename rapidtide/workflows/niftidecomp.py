@@ -312,6 +312,11 @@ def niftidecomp_workflow(
         - datafilesizes : list
             Size parameters of the input data file.
 
+    Raises
+    ------
+    ValueError
+        If the input file list is empty.
+
     Notes
     -----
     - The function assumes all input NIfTI files have matching spatial and temporal dimensions.
@@ -340,38 +345,30 @@ def niftidecomp_workflow(
 
     # read in data
     print("reading in data arrays")
-    if datamaskname is not None:
-        (
-            datamask_img,
-            datamask_data,
-            datamask_hdr,
-            datamaskdims,
-            datamasksizes,
-        ) = tide_io.readfromnifti(datamaskname)
-
     numfiles = len(datafilelist)
+    if numfiles == 0:
+        raise ValueError("At least one input data file is required")
+
+    mask_image = tide_io.readfromnifti(datamaskname) if datamaskname is not None else None
+    _, datafile_data, datafile_hdr, datafiledims, datafilesizes = tide_io.readfromnifti(
+        datafilelist[0]
+    )
+    xsize, ysize, numslices, timepoints = tide_io.parseniftidims(datafiledims)
+    xdim, ydim, slicethickness, tr = tide_io.parseniftisizes(datafilesizes)
+    totaltimepoints = timepoints * numfiles
+    originaldatafiledims = datafiledims.copy()
+    fulldataarray = np.zeros((xsize, ysize, numslices, totaltimepoints), dtype=float)
+
     for idx, datafile in enumerate(datafilelist):
-        (
-            datafile_img,
-            datafile_data,
-            datafile_hdr,
-            datafiledims,
-            datafilesizes,
-        ) = tide_io.readfromnifti(datafile)
-
-        if idx == 0:
-            xsize, ysize, numslices, timepoints = tide_io.parseniftidims(datafiledims)
-            xdim, ydim, slicethickness, tr = tide_io.parseniftisizes(datafilesizes)
-            totaltimepoints = timepoints * numfiles
-            originaldatafiledims = datafiledims.copy()
-
-            fulldataarray = np.zeros((xsize, ysize, numslices, timepoints * numfiles), dtype=float)
-        else:
+        if idx > 0:
+            _, datafile_data, datafile_hdr, datafiledims, datafilesizes = tide_io.readfromnifti(
+                datafile
+            )
             if (not tide_io.checkspacedimmatch(datafiledims, originaldatafiledims)) or (
                 not tide_io.checktimematch(datafiledims, originaldatafiledims)
             ):
                 print("all input data files must have the same dimensions")
-                exit()
+                sys.exit()
 
         # smooth the data
         if sigma > 0.0:
@@ -384,16 +381,6 @@ def niftidecomp_workflow(
             :, :, :, :
         ]
 
-    # check dimensions
-    if datamaskname is not None:
-        print("checking mask dimensions")
-        if not tide_io.checkspacedimmatch(datafiledims, datamaskdims):
-            print("input mask spatial dimensions do not match image")
-            exit()
-        if not (tide_io.checktimematch(datafiledims, datamaskdims) or datamaskdims[4] == 1):
-            print("input mask time dimension does not match image")
-            exit()
-
     # allocating arrays
     print("reshaping arrays")
     numspatiallocs = int(xsize) * int(ysize) * int(numslices)
@@ -401,7 +388,16 @@ def niftidecomp_workflow(
 
     print("masking arrays")
     maskthresh = 0.25
-    if datamaskname is not None:
+    rs_mask = None
+    if mask_image is not None:
+        _, datamask_data, _, datamaskdims, _ = mask_image
+        print("checking mask dimensions")
+        if not tide_io.checkspacedimmatch(datafiledims, datamaskdims):
+            print("input mask spatial dimensions do not match image")
+            sys.exit()
+        if not (tide_io.checktimematch(datafiledims, datamaskdims) or datamaskdims[4] == 1):
+            print("input mask time dimension does not match image")
+            sys.exit()
         if datamaskdims[4] == 1:
             proclocs = np.where(datamask_data.reshape(numspatiallocs) > maskthresh)
         else:
@@ -412,7 +408,6 @@ def niftidecomp_workflow(
             rs_mask = datamask_data.reshape((numspatiallocs, totaltimepoints))[proclocs, :]
             rs_mask = np.where(rs_mask > maskthresh, 1.0, 0.0)[0]
     else:
-        datamaskdims = [1, xsize, ysize, numslices, 1]
         themaxes = np.max(rs_datafile, axis=1)
         themins = np.min(rs_datafile, axis=1)
         thediffs = (themaxes - themins).reshape(numspatiallocs)
@@ -447,7 +442,7 @@ def niftidecomp_workflow(
         thevar = np.ones(procdata.shape[1 - decompaxisnum])
 
     # applying mask
-    if datamaskdims[4] > 1:
+    if rs_mask is not None:
         procdata *= rs_mask
 
     # now perform the decomposition

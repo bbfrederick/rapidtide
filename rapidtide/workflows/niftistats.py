@@ -87,7 +87,7 @@ def _get_parser(calctype: str = "icc") -> Any:
             allow_abbrev=False,
         )
     else:
-        raise ("Illegal calculation type")
+        raise ValueError(f"Unsupported calculation type: {calctype}")
 
     # Required arguments
     parser.add_argument(
@@ -252,7 +252,7 @@ def parsemeasurementlist(
     [[5 3]
      [2 7]]
     """
-    nummeas, numsubjs = measlist.shape[0], measlist.shape[1]
+    nummeas, numsubjs = measlist.shape
     filesel = np.zeros((nummeas, numsubjs), dtype=int)
     volumesel = np.zeros((nummeas, numsubjs), dtype=int)
     for thesubj in range(numsubjs):
@@ -385,6 +385,12 @@ def niftistats_main(calctype: str = "icc") -> None:
         This function does not return a value but saves output NIfTI files and a command-line
         log file to disk.
 
+    Raises
+    ------
+    ValueError
+        If the calculation type is unsupported, no image header is loaded, or
+        the ICC mask contains no valid voxels.
+
     Notes
     -----
     For ICC calculation:
@@ -410,18 +416,19 @@ def niftistats_main(calctype: str = "icc") -> None:
     datafiles = (args.datafile).split(",")
     numfiles = len(datafiles)
 
+    measurement_selection = None
     if calctype == "icc":
         measlist = tide_io.readvecs(args.measurementlist, thedtype=np.dtype(str))
         print(f"measurementlist shape: {measlist.shape}")
-        nummeas, numsubjs = measlist.shape[0], measlist.shape[1]
+        nummeas = measlist.shape[0]
         if nummeas < 2:
             print(
                 "ICC requires at least two measurements per subject - specify at least two measurements."
             )
             sys.exit()
 
-        filesel, volumesel = parsemeasurementlist(measlist, numfiles, debug=args.debug)
-    elif calctype == "ttest":
+        measurement_selection = parsemeasurementlist(measlist, numfiles, debug=args.debug)
+    else:
         nummeas = len(datafiles)
         if nummeas != 2:
             print(
@@ -443,28 +450,26 @@ def niftistats_main(calctype: str = "icc") -> None:
             sys.exit()
     xsize, ysize, numslices, dummy = dimlist[0]
     xdim, ydim, slicethickness, dummy = sizelist[0]
-    if calctype == "ttest":
+    if measurement_selection is None:
         numsubjs = dimlist[0][3]
+    else:
+        numsubjs = measurement_selection[0].shape[1]
     print(f"{numsubjs=}, {nummeas=}")
 
     # now read in the data
     print("reading in data files")
     if args.debug:
         print(f"target array size is {xsize, ysize, numslices, numsubjs * nummeas}")
-    if calctype == "icc":
+    if measurement_selection is not None:
         datafile_data = np.zeros((xsize, ysize, numslices, numsubjs * nummeas), dtype=float)
-    elif calctype == "ttest":
+    else:
         datafile_data = np.zeros((xsize, ysize, numslices, numsubjs, nummeas), dtype=float)
-    for thisfile in range(numfiles):
+    datafile_hdr = None
+    for thisfile, filename in enumerate(datafiles):
         print(f"reading datafile {thisfile + 1}")
-        (
-            _,
-            inputfile_data,
-            datafile_hdr,
-            _,
-            _,
-        ) = tide_io.readfromnifti(datafiles[thisfile])
-        if calctype == "icc":
+        _, inputfile_data, datafile_hdr, _, _ = tide_io.readfromnifti(filename)
+        if measurement_selection is not None:
+            filesel, volumesel = measurement_selection
             thisfilelocs = np.where(filesel == thisfile)
             for i in range(len(thisfilelocs[0])):
                 themeas = thisfilelocs[0][i]
@@ -476,11 +481,12 @@ def niftistats_main(calctype: str = "icc") -> None:
                     print(
                         f"copying file:{thisfile}, volume:{volumesel[themeas, thesubject]} (meas:{themeas}, subject:{thesubject}) to volume {thesubject * nummeas + themeas}"
                     )
-        elif calctype == "ttest":
+        else:
             datafile_data[:, :, :, :, thisfile] = inputfile_data[:, :, :, :] + 0.0
     print(f"Done reading in data for {nummeas} measurements on {numsubjs} subjects")
     print(f"Datafile shape is {datafile_data.shape}")
-    del inputfile_data
+    if datafile_hdr is None:
+        raise ValueError("No input image header was loaded")
 
     # smooth the data
     if args.sigma > 0.0:
@@ -490,7 +496,7 @@ def niftistats_main(calctype: str = "icc") -> None:
                 datafile_data[:, :, :, i] = tide_filt.ssmooth(
                     xdim, ydim, slicethickness, args.sigma, datafile_data[:, :, :, i]
                 )
-        elif calctype == "ttest":
+        else:
             for i in range(numsubjs):
                 datafile_data[:, :, :, i, 0] = tide_filt.ssmooth(
                     xdim, ydim, slicethickness, args.sigma, datafile_data[:, :, :, i, 0]
@@ -515,7 +521,7 @@ def niftistats_main(calctype: str = "icc") -> None:
     else:
         if calctype == "icc":
             datamask_data = np.ones_like(datafile_data[:, :, :, 0])
-        elif calctype == "ttest":
+        else:
             datamask_data = np.ones_like(datafile_data[:, :, :, 0, 0])
 
     # now reformat from x, y, z, time to voxelnumber, measurement, subject
@@ -532,7 +538,7 @@ def niftistats_main(calctype: str = "icc") -> None:
         valid_in_voxacq = data_in_voxacq[validvoxels, :]
         print("reshaping to validvox by numsubjects by nummeas")
         validinvms = valid_in_voxacq.reshape((numvalid, numsubjs, nummeas))
-    elif calctype == "ttest":
+    else:
         print("reshaping to voxel by numsubjs by nummeas")
         data_in_vms = datafile_data.reshape((numvoxels, numsubjs, nummeas))
         print("reshaping to validvox by numsubjects by nummeas")
@@ -562,6 +568,9 @@ def niftistats_main(calctype: str = "icc") -> None:
         e_var_in_valid = np.zeros((numvalid), dtype=float)
         session_effect_F_in_valid = np.zeros((numvalid), dtype=float)
 
+        if numvalid == 0:
+            raise ValueError("ICC requires at least one valid voxel")
+        degrees_of_freedom = None
         iccstarttime = time.time()
         for voxel in tqdm(
             range(0, numvalid),
@@ -586,13 +595,22 @@ def niftistats_main(calctype: str = "icc") -> None:
                 dfc,
                 dfe,
             ) = tide_stats.fast_ICC_rep_anova(Y, nocache=args.nocache, debug=args.debug)
+            degrees_of_freedom = (dfc, dfe)
         iccduration = time.time() - iccstarttime
 
-        print(f"\ndfc: {dfc}, dfe: {dfe}")
+        if degrees_of_freedom is not None:
+            dfc, dfe = degrees_of_freedom
+            print(f"\ndfc: {dfc}, dfe: {dfe}")
 
         extraline = f"ICC calculation time: {1000.0 * iccduration / numvalid:.3f} ms per voxel.  nocache={args.nocache}"
         print(extraline)
-    elif calctype == "ttest":
+        stat_maps = {
+            "ICC": ICC_in_valid,
+            "r_var": r_var_in_valid,
+            "e_var": e_var_in_valid,
+            "session_effect_F": session_effect_F_in_valid,
+        }
+    else:
         t_in_valid = np.zeros((numvalid), dtype=float)
         p_in_valid = np.zeros((numvalid), dtype=float)
 
@@ -625,39 +643,20 @@ def niftistats_main(calctype: str = "icc") -> None:
         )
         print(extraline)
 
+        stat_maps = {"t": t_in_valid, "p": p_in_valid}
+
     outarray_in_vox = np.zeros_like(mask_in_vox)
 
     theheader = copy.deepcopy(datafile_hdr)
     theheader["dim"][0] = 3
     theheader["dim"][4] = 1
 
-    if calctype == "icc":
-        outarray_in_vox[validvoxels] = ICC_in_valid[:]
-        tide_io.savetonifti(
-            outarray_in_vox.reshape(xsize, ysize, numslices), theheader, f"{args.outputroot}_ICC"
-        )
-        outarray_in_vox[validvoxels] = r_var_in_valid[:]
-        tide_io.savetonifti(
-            outarray_in_vox.reshape(xsize, ysize, numslices), theheader, f"{args.outputroot}_r_var"
-        )
-        outarray_in_vox[validvoxels] = e_var_in_valid[:]
-        tide_io.savetonifti(
-            outarray_in_vox.reshape(xsize, ysize, numslices), theheader, f"{args.outputroot}_e_var"
-        )
-        outarray_in_vox[validvoxels] = session_effect_F_in_valid[:]
+    for stat_name, stat_values in stat_maps.items():
+        outarray_in_vox[validvoxels] = stat_values
         tide_io.savetonifti(
             outarray_in_vox.reshape(xsize, ysize, numslices),
             theheader,
-            f"{args.outputroot}_session_effect_F",
-        )
-    elif calctype == "ttest":
-        outarray_in_vox[validvoxels] = t_in_valid[:]
-        tide_io.savetonifti(
-            outarray_in_vox.reshape(xsize, ysize, numslices), theheader, f"{args.outputroot}_t"
-        )
-        outarray_in_vox[validvoxels] = p_in_valid[:]
-        tide_io.savetonifti(
-            outarray_in_vox.reshape(xsize, ysize, numslices), theheader, f"{args.outputroot}_p"
+            f"{args.outputroot}_{stat_name}",
         )
 
     runendtime = time.time()
