@@ -61,9 +61,8 @@ from .utils import setup_logger
 try:
     import mkl
 
-    mklexists = True
 except ImportError:
-    mklexists = False
+    mkl = None
 
 LGR = logging.getLogger("GENERAL")
 ErrorLGR = logging.getLogger("ERROR")
@@ -250,13 +249,18 @@ def rapidtide_main(argparsingfunc: Any) -> None:
 
     Parameters
     ----------
-    argparsingfunc : argparse.Namespace
-        Parsed HAPPY configuration and input paths.
+    argparsingfunc : tuple
+        Parsed Rapidtide options and the configured temporal filter.
 
     Returns
     -------
     None
         The function performs in-place processing and saves results to files.
+
+    Raises
+    ------
+    RuntimeError
+        If a requested refinement or coherence step lacks its required state.
 
     See Also
     --------
@@ -435,7 +439,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         optiondict["nprocs_regressionfilt"] = optiondict["nprocs"]
 
     # set the number of MKL threads to use
-    if mklexists:
+    if mkl is not None:
         mklmaxthreads = mkl.get_max_threads()
         if not (1 <= optiondict["mklthreads"] <= mklmaxthreads):
             optiondict["mklthreads"] = mklmaxthreads
@@ -774,8 +778,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         threshval = -10000000.0
         if theinputdata.spatial_valid_mask is not None:
             corrmask *= theinputdata.spatial_valid_mask
+    theheader = theinputdata.copyheader(numtimepoints=1)
     if theinputdata.filetype == "nifti":
-        theheader = theinputdata.copyheader(numtimepoints=1)
         savename = f"{outputname}_desc-processed_mask"
         tide_io.savetonifti(corrmask.reshape(xsize, ysize, numslices), theheader, savename)
     elif theinputdata.filetype == "zarr":
@@ -784,7 +788,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             [(corrmask, "processed", "mask", None, "Pixels used for analysis")],
             None,
             nativespaceshape,
-            theinputdata.copyheader(numtimepoints=1),
+            theheader,
             bidsbasedict,
             filetype="zarr",
         )
@@ -838,6 +842,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     tide_util.logmem("after selecting valid voxels")
 
     # move fmri_data_valid into shared memory
+    fmri_data_valid_shm = None
     if optiondict["sharedmem"]:
         LGR.info("moving fmri data to shared memory")
         TimingLGR.verbose("Start moving fmri_data to shared memory")
@@ -847,6 +852,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         TimingLGR.verbose("End moving fmri_data to shared memory")
 
     # read in any motion and/or other confound regressors here
+    confound_blocks = []
+    mergedregressorlabels = []
     if optiondict["motionfilename"] is not None:
         LGR.info("preparing motion regressors")
         TimingLGR.verbose("Motion filtering start")
@@ -858,9 +865,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             deriv=optiondict["mot_deriv"],
             order=optiondict["mot_power"],
         )
-        domotion = True
-    else:
-        domotion = False
+        confound_blocks.append(motionregressors)
+        mergedregressorlabels.extend(motionregressorlabels)
 
     if optiondict["confoundfilespec"] is not None:
         LGR.info("preparing confound regressors")
@@ -869,25 +875,16 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             deriv=optiondict["confound_deriv"],
             order=optiondict["confound_power"],
         )
-        doconfounds = True
-    else:
-        doconfounds = False
+        confound_blocks.append(confoundregressors)
+        mergedregressorlabels.extend(confoundregressorlabels)
 
-    # now actually do the confound filtering
-    if domotion or doconfounds:
+    if confound_blocks:
         LGR.info("Doing confound filtering")
         TimingLGR.verbose("Confound filtering start")
-        if domotion:
-            if doconfounds:
-                mergedregressors = np.concatenate((motionregressors, confoundregressors), axis=0)
-                mergedregressorlabels = motionregressorlabels + confoundregressorlabels
-            else:
-                mergedregressors = motionregressors
-                mergedregressorlabels = motionregressorlabels
+        if len(confound_blocks) == 1:
+            mergedregressors = confound_blocks[0]
         else:
-            if doconfounds:
-                mergedregressors = confoundregressors
-                mergedregressorlabels = confoundregressorlabels
+            mergedregressors = np.concatenate(confound_blocks, axis=0)
         tide_io.writebidstsv(
             f"{outputname}_desc-expandedconfounds_timeseries",
             mergedregressors,
@@ -936,16 +933,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             },
         )
         # save the confound filter R2 map
-        if theinputdata.filetype != "text":
-            if theinputdata.filetype == "cifti":
-                timeindex = theheader["dim"][0] - 1
-                spaceindex = theheader["dim"][0]
-                theheader["dim"][timeindex] = 1
-                theheader["dim"][spaceindex] = numspatiallocs
-            else:
-                theheader["dim"][0] = 3
-                theheader["dim"][4] = 1
-                theheader["pixdim"][4] = 1.0
+        theheader = theinputdata.copyheader(numtimepoints=1)
         maplist = [
             (confoundr2, "confoundfilterR2", "map", None, "R2 of the motion/confound regression"),
         ]
@@ -1789,6 +1777,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     )
 
     # now do the arrays for delay refinement
+    sLFOfitmean_shm = rvalue_shm = r2value_shm = fitNorm_shm = fitcoeff_shm = lagtc_shm = None
+    filtereddata_shm = movingsignal_shm = None
     if (
         optiondict["dolinfitfilt"]
         or optiondict["docvrmap"]
@@ -1864,6 +1854,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         lagtc = None
 
     # prepare for regressor refinement, if we're doing it
+    theRegressorRefiner = None
     if (
         optiondict["passes"] > 1
         or optiondict["initregressorpreselect"]
@@ -2292,6 +2283,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     ####################################################
     #  Start the iterative fit and refinement
     ####################################################
+    completed_passes = 0
+    cleaned_nonosreferencetc = None
     for thepass in range(1, numpasses + 1):
         if stoprefining:
             break
@@ -2734,6 +2727,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             or optiondict["initregressorpreselect"]
             or optiondict["dofinalrefine"]
         ):
+            if theRegressorRefiner is None:
+                raise RuntimeError("Regressor refinement was requested without a refiner")
             resampref_y, resampnonosref_y, stoprefining, refinestopreason, genlagtc = (
                 tide_refineRegressor.refineRegressor(
                     LGR,
@@ -2796,12 +2791,14 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                 )
                 TimingLGR.info("Regressor sharpening end")
 
+        completed_passes = thepass
+
         # End of main pass loop
 
     if optiondict["convergencethresh"] is None:
         optiondict["actual_passes"] = optiondict["passes"]
     else:
-        optiondict["actual_passes"] = thepass - 1
+        optiondict["actual_passes"] = completed_passes
     optiondict["refinestopreason"] = refinestopreason
 
     # calculate the sLFO growth
@@ -2828,7 +2825,11 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         print("dataset does not support sLFO amplitude calculation")
 
     # Post refinement step -1 - Coherence calculation
+    coherencefunc = coherencepeakval = coherencepeakfreq = None
+    coherencefunc_shm = coherencepeakval_shm = coherencepeakfreq_shm = None
     if optiondict["calccoherence"]:
+        if cleaned_nonosreferencetc is None:
+            raise RuntimeError("Coherence requires a reference time course from an analysis pass")
         TimingLGR.info("Coherence calculation start")
         LGR.info("\n\nCoherence calculation")
 
@@ -3619,7 +3620,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                     "regressderivratios, with outliers patched using median filtered data",
                 ),
             ]
-    if optiondict["calccoherence"]:
+    if coherencepeakval is not None and coherencepeakfreq is not None:
         savelist += [
             (coherencepeakval, "coherencepeakval", "map", None, "Coherence peak value"),
             (coherencepeakfreq, "coherencepeakfreq", "map", None, "Coherence peak frequency"),
@@ -3645,7 +3646,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         dictvarname="MTThist",
         thedict=optiondict,
     )
-    if optiondict["calccoherence"]:
+    if coherencefunc is not None:
         del coherencefunc
         del coherencepeakval
         del coherencepeakfreq
@@ -3914,6 +3915,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
 
         if (optiondict["passes"] > 1) or optiondict["dofinalrefine"]:
             if optiondict["savelagregressors"]:
+                if theRegressorRefiner is None:
+                    raise RuntimeError("No refiner is available to save lag regressors")
                 maplist += [
                     (
                         (theRegressorRefiner.getpaddedshiftedtcs())[:, numpadtrs:-numpadtrs],
@@ -4147,6 +4150,8 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     if (optiondict["passes"] > 1 or optiondict["initregressorpreselect"]) and optiondict[
         "refinestopreason"
     ] != "emptymask":
+        if theRegressorRefiner is None:
+            raise RuntimeError("No refiner is available to save the refinement mask")
         refinemask = theRegressorRefiner.getrefinemask()
         if optiondict["initregressorpreselect"]:
             masklist = [
@@ -4235,7 +4240,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         tide_util.cleanup_shm(outcorrarray_shm)
 
     # clean up
-    if optiondict["passes"] > 1:
+    if optiondict["passes"] > 1 and theRegressorRefiner is not None:
         theRegressorRefiner.cleanup()
     if optiondict["dolinfitfilt"]:
         del lagtc
