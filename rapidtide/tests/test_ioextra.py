@@ -477,18 +477,9 @@ class _NoModelAxisHeader:
     matrix = _Matrix()
 
 
-def savetocifti_without_a_model_axis_raises_the_wrong_error(tmpdir, debug=False):
+def savetocifti_without_a_model_axis_raises_keyerror(tmpdir, debug=False):
     """
-    A source with no BrainModelAxis and no ParcelsAxis fails with an
-    UnboundLocalError, not the KeyError the code intends.
-
-    Pinned, not fixed.  ``modelaxis`` is preset to None before the axis scan, but
-    ``parcellated`` is only ever assigned inside the two branches of that scan.  When
-    neither matches, ``if parcellated:`` is reached with the name unbound, so it
-    raises before control ever gets to the ``raise KeyError("no ModelAxis found in
-    source file - exiting")`` a few lines below.  Both KeyError arms are therefore
-    dead code, and a caller handed a malformed CIFTI sees an error that names a local
-    variable rather than the problem with their file.
+    Require a brain model or parcels axis for both series and scalar output.
 
     Parameters
     ----------
@@ -498,9 +489,9 @@ def savetocifti_without_a_model_axis_raises_the_wrong_error(tmpdir, debug=False)
         Enable diagnostic output for the test.
     """
     if debug:
-        print("savetocifti_without_a_model_axis_raises_the_wrong_error")
+        print("savetocifti_without_a_model_axis_raises_keyerror")
 
-    with pytest.raises(UnboundLocalError, match="parcellated"):
+    with pytest.raises(KeyError, match="no ModelAxis found in source file"):
         tide_io.savetocifti(
             np.zeros((4, 3)),
             _NoModelAxisHeader(),
@@ -509,8 +500,7 @@ def savetocifti_without_a_model_axis_raises_the_wrong_error(tmpdir, debug=False)
             isseries=True,
         )
 
-    # the scalar branch fails the same way, for the same reason
-    with pytest.raises(UnboundLocalError, match="parcellated"):
+    with pytest.raises(KeyError, match="no ModelAxis found in source file"):
         tide_io.savetocifti(
             np.zeros(4),
             _NoModelAxisHeader(),
@@ -2414,7 +2404,7 @@ def test_ioextra(tmpdir, debug=False):
     savetocifti_dense_scalar(tmpdir, debug=debug)
     savetocifti_parcellated_roundtrip(tmpdir, debug=debug)
     savetocifti_checks_the_name_count(tmpdir, debug=debug)
-    savetocifti_without_a_model_axis_raises_the_wrong_error(tmpdir, debug=debug)
+    savetocifti_without_a_model_axis_raises_keyerror(tmpdir, debug=debug)
     savemaplist_cifti(tmpdir, debug=debug)
     savemaplist_cifti_series(tmpdir, debug=debug)
     savemaplist_extraheaderinfo(tmpdir, debug=debug)
