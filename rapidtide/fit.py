@@ -724,14 +724,19 @@ def prewhiten(
     Returns
     -------
     whitened : NDArray[np.floating[Any]]
-        Prewhitened series of the same length as input. The prewhitening removes
-        the autoregressive structure from the data, leaving only the residuals.
+        Series of the same length as input with the fitted lagged contributions
+        subtracted from each sample.
 
     Notes
     -----
     This function fits an AR(p) model to the input series using `statsmodels.tsa.ARIMA`
-    and applies the inverse AR filter to prewhiten the data. If `nlags` is not provided,
-    the function automatically selects the best model order based on the Akaike Information Criterion (AIC).
+    and applies the AR polynomial as a finite impulse response filter. The filter
+    uses backward prediction errors for startup samples with enough observed
+    future lags. A stationary scalar AR model has the same linear prediction
+    coefficients in either direction. For short series, odd reflection supplies
+    the prehistory where neither direction has a full set of observed lags.
+    If `nlags` is not provided, the model order is selected using the Akaike
+    Information Criterion (AIC).
 
     Examples
     --------
@@ -760,15 +765,15 @@ def prewhiten(
     else:
         model = sm.tsa.ARIMA(series, order=(nlags, 0, 0)).fit()
 
-    # Extract AR coefficients and apply filter
-    ar_params = model.arparams
-    b = np.array([1.0])  # numerator (no MA component)
-    a = np.r_[1.0, -ar_params]  # denominator (AR polynomial)
-
-    # Apply the inverse AR filter (prewhitening)
-    whitened = signal.lfilter(b, a, series)
-
-    # return whitened, model
+    ar_filter = np.r_[1.0, -model.arparams]
+    order = len(model.arparams)
+    backward_count = min(order, max(0, len(series) - order))
+    padded_series = np.pad(series, (order, 0), mode="reflect", reflect_type="odd")
+    whitened = signal.lfilter(ar_filter, [1.0], padded_series)[order:]
+    # Use observed future samples where forward prediction lacks observed history.
+    if backward_count:
+        startup = series[: order + backward_count][::-1]
+        whitened[:backward_count] = signal.lfilter(ar_filter, [1.0], startup)[order:][::-1]
     return whitened
 
 

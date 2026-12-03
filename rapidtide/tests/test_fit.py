@@ -456,6 +456,24 @@ class TestDetrend:
 
 
 class TestPrewhiten:
+    def test_flat_start_has_no_transient(self):
+        """Verify that a flat start has no transient and later samples use real lags."""
+        series = np.array([10.0, 10.0, 10.0, 10.0, 12.0, 14.0])
+        with patch("rapidtide.fit.sm.tsa.ARIMA") as arima:
+            arima.return_value.fit.return_value.arparams = np.array([0.6, 0.3])
+            whitened = tide_fit.prewhiten(series, nlags=2)
+
+        np.testing.assert_allclose(whitened, [1.0, 1.0, 1.0, 1.0, 3.0, 3.8])
+
+    def test_startup_uses_observed_future_lags(self):
+        """Verify backward prediction at startup and forward prediction afterward."""
+        series = np.array([8.1, 9.0, 10.0, 9.0, 8.1])
+        with patch("rapidtide.fit.sm.tsa.ARIMA") as arima:
+            arima.return_value.fit.return_value.arparams = np.array([0.9])
+            whitened = tide_fit.prewhiten(series, nlags=1)
+
+        np.testing.assert_allclose(whitened, [0.0, 1.71, 1.9, 0.0, 0.0], atol=1e-12)
+
     def test_output_same_length(self):
         """Verify output same length."""
         np.random.seed(42)
@@ -470,18 +488,20 @@ class TestPrewhiten:
         whitened = tide_fit.prewhiten(series, nlags=None)
         assert len(whitened) == len(series)
 
-    def test_produces_finite_output(self):
-        """Verify produces finite output."""
+    def test_removes_ar1_autocorrelation(self):
+        """Verify that whitening a synthetic AR(1) series recovers its innovations."""
         np.random.seed(42)
         # create strongly autocorrelated series
         n = 1000
-        series = np.zeros(n)
-        series[0] = np.random.randn()
+        innovations = np.random.randn(n)
+        series = innovations.copy()
         for i in range(1, n):
-            series[i] = 0.9 * series[i - 1] + 0.1 * np.random.randn()
+            series[i] += 0.9 * series[i - 1]
         whitened = tide_fit.prewhiten(series, nlags=1)
         assert len(whitened) == len(series)
         assert np.all(np.isfinite(whitened))
+        assert abs(np.corrcoef(whitened[1:], whitened[:-1])[0, 1]) < 0.1
+        assert np.corrcoef(whitened, innovations)[0, 1] > 0.99
 
 
 class TestPrewhiten2:

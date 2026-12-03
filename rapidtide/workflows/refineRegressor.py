@@ -790,12 +790,16 @@ class RegressorRefiner:
         outputdict["refinelagfails_pass" + str(thepass)] = self.lagfails
         outputdict["refinesigmafails_pass" + str(thepass)] = self.sigmafails
 
-        if self.prewhitenregressor:
-            self.paddedoutputdata = tide_fit.prewhiten(
-                self.paddedoutputdata, self.prewhitenlags, debug=self.debug
-            )
-
         fmrifreq = 1.0 / fmritr
+        if self.prewhitenregressor:
+            self.paddedoutputdata = tide_math.stdnormalize(
+                theprefilter.apply(
+                    fmrifreq,
+                    tide_fit.prewhiten(
+                        self.paddedoutputdata, self.prewhitenlags, debug=self.debug
+                    ),
+                )
+            )
         if voxelsprocessed_rr > 0:
             paddednormoutputdata = tide_math.stdnormalize(
                 theprefilter.apply(fmrifreq, self.paddedoutputdata)

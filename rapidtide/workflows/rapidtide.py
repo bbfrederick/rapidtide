@@ -1507,7 +1507,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         f"{outputname}_desc-oversampledmovingregressor_timeseries",
         tide_math.stdnormalize(resampref_y),
         oversampfreq,
-        columns=["pass1"],
+        columns=["pass1_initial"],
         extraheaderinfo={
             "Description": "The probe regressor used in each pass, at the time resolution used for calculating the similarity function"
         },
@@ -1899,7 +1899,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             tmask_y=tmask_y,
             tmaskos_y=tmaskos_y,
             fastresamplerpadtime=optiondict["fastresamplerpadtime"],
-            prewhitenregressor=False,
+            prewhitenregressor=optiondict["prewhitenregressor"],
             prewhitenlags=optiondict["prewhitenlags"],
             debug=optiondict["debug"],
         )
@@ -2049,8 +2049,13 @@ def rapidtide_main(argparsingfunc: Any) -> None:
 
     # Preprocessing - prewhitening
     if optiondict["prewhitenregressor"]:
-        resampref_y = tide_fit.prewhiten(
-            resampref_y, optiondict["prewhitenlags"], debug=optiondict["debug"]
+        resampref_y = tide_math.stdnormalize(
+            theprefilter.apply(
+                oversampfreq,
+                tide_fit.prewhiten(
+                    resampref_y, optiondict["prewhitenlags"], debug=optiondict["debug"]
+                ),
+            )
         )
         tide_io.writebidstsv(
             f"{outputname}_desc-oversampledmovingregressor_timeseries",
@@ -2062,6 +2067,18 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             },
             append=True,
         )
+
+    # Save the regressor that will actually be used
+    tide_io.writebidstsv(
+        f"{outputname}_desc-oversampledmovingregressor_timeseries",
+        tide_math.stdnormalize(resampref_y),
+        oversampfreq,
+        columns=["pass1"],
+        extraheaderinfo={
+            "Description": "The probe regressor used in each pass, at the time resolution used for calculating the similarity function"
+        },
+        append=False,
+    )
 
     # --------------------- Main pass loop ---------------------
     # loop over all passes
@@ -2783,7 +2800,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                     f"{outputname}_desc-oversampledmovingregressor_timeseries",
                     tide_math.stdnormalize(resampref_y),
                     oversampfreq,
-                    columns=[f"{thepass + 1}_sharpen"],
+                    columns=[f"pass{thepass + 1}_sharpen"],
                     extraheaderinfo={
                         "Description": "The probe regressor used in each pass, at the time resolution used for calculating the similarity function"
                     },
