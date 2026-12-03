@@ -1555,6 +1555,7 @@ def fastcorrelate(
     usefft: bool = True,
     zeropadding: int = 0,
     weighting: str = "None",
+    threshfrac: float = 0.1,
     compress: bool = False,
     displayplots: bool = False,
     debug: bool = False,
@@ -1579,6 +1580,9 @@ def fastcorrelate(
         padding is applied. If positive, explicit padding is applied. Default is 0.
     weighting : str, optional
         Type of weighting to apply. If "None", no weighting is applied. Default is "None".
+    threshfrac : float, optional
+        Threshold fraction used to determine the minimum value for output masking the GCC correction.
+        Default is 0.1.
     compress : bool, optional
         If True and `weighting` is not "None", compress the result. Default is False.
     displayplots : bool, optional
@@ -1658,6 +1662,7 @@ def fastcorrelate(
                 paddedinput2[::-1],
                 mode="full",
                 weighting=weighting,
+                threshfrac=threshfrac,
                 compress=compress,
                 displayplots=displayplots,
             )
@@ -1758,6 +1763,7 @@ def convolve_weighted_fft(
     in2: NDArray[np.floating[Any]],
     mode: str = "full",
     weighting: str = "None",
+    threshfrac: float = 0.1,
     compress: bool = False,
     displayplots: bool = False,
 ) -> NDArray[np.floating[Any]]:
@@ -1796,6 +1802,9 @@ def convolve_weighted_fft(
         Type of weighting to apply during convolution. Default is "None".
         Other options may include "uniform", "gaussian", etc., depending on
         implementation of `gccproduct`.
+    threshfrac : float, optional
+        Threshold fraction used to determine the minimum value for output masking the GCC correction.
+        Default is 0.1.
     compress : bool, optional
         If True, compress the FFT data during computation. Default is False.
     displayplots : bool, optional
@@ -1853,19 +1862,19 @@ def convolve_weighted_fft(
         theorigmax = np.max(
             np.absolute(
                 irfftn(
-                    gccproduct(fft1, fft2, "None", compress=compress),
+                    gccproduct(fft1, fft2, "None", compress=compress, threshfrac=threshfrac),
                     fsize,
                     axes=fftaxes,
                 )[fslice]
             )
         )
         ret = irfftn(
-            gccproduct(fft1, fft2, weighting, compress=compress, displayplots=displayplots),
+            gccproduct(fft1, fft2, weighting, compress=compress, threshfrac=threshfrac, displayplots=displayplots),
             fsize,
             axes=fftaxes,
         )[fslice].copy()
         ret = irfftn(
-            gccproduct(fft1, fft2, weighting, compress=compress, displayplots=displayplots),
+            gccproduct(fft1, fft2, weighting, compress=compress, threshfrac=threshfrac, displayplots=displayplots),
             fsize,
             axes=fftaxes,
         )[fslice].copy()
@@ -1875,10 +1884,10 @@ def convolve_weighted_fft(
         fft1 = fft.fftn(in1, fsize, axes=fftaxes)
         fft2 = fft.fftn(in2, fsize, axes=fftaxes)
         theorigmax = np.max(
-            np.absolute(fft.ifftn(gccproduct(fft1, fft2, "None", compress=compress))[fslice])
+            np.absolute(fft.ifftn(gccproduct(fft1, fft2, "None", threshfrac=threshfrac, compress=compress))[fslice])
         )
         ret = fft.ifftn(
-            gccproduct(fft1, fft2, weighting, compress=compress, displayplots=displayplots)
+            gccproduct(fft1, fft2, weighting, compress=compress, threshfrac=threshfrac, displayplots=displayplots)
         )[fslice].copy()
         ret *= theorigmax / np.max(np.absolute(ret))
 
