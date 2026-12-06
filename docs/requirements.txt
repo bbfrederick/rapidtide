@@ -20,7 +20,7 @@ docutils==0.21.2
     #   sphinx-argparse
     #   sphinx-rtd-theme
     #   sphinxcontrib-bibtex
-filelock==4.2.1
+filelock==4.3.0
     # via torch
 fonttools==4.61.0
     # via matplotlib
