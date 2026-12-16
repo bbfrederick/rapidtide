@@ -249,7 +249,7 @@ def voxeldata_readdata_text_and_cifti_tests(debug=False):
                 cifti_hdr,
                 [5, 1, 1, 1, 8, 4],
                 [0, 1, 1, 1, 0.72],
-                None,
+                0.72,
             ),
         ),
         patch("rapidtide.voxelData.tide_io.parseniftisizes", return_value=(1.0, 1.0, 1.0, 0.72)),

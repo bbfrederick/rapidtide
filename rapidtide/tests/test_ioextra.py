@@ -32,6 +32,7 @@ import numpy as np
 import pytest
 
 import rapidtide.io as tide_io
+import rapidtide.voxelData as tide_voxelData
 
 # ==================== CIFTI fixtures ====================
 
@@ -124,6 +125,96 @@ def _makeparcelciftifile(thedir, thename="parcel", numverts=12, numtimes=10, the
     return thepath, thedata
 
 
+def _seriesaxisof(thepath: str) -> tuple[float, float, int]:
+    """Return the start, step and length of a CIFTI file's series axis.
+
+    Parameters
+    ----------
+    thepath : str
+        The CIFTI file.
+
+    Returns
+    -------
+    tuple of (float, float, int)
+        Start, step and number of points.
+    """
+    theaxis = nib.load(thepath).header.get_axis(0)
+    assert isinstance(theaxis, nib.cifti2.cifti2_axes.SeriesAxis)
+    return float(theaxis.start), float(theaxis.step), int(theaxis.size)
+
+
+def savemaplist_cifti_axes(tmpdir, debug: bool = False) -> None:
+    """CIFTI outputs must carry their own time axis and map names.
+
+    savemaplist used to give series outputs ``names=`` and scalar outputs
+    ``start=``/``step=``, which savetocifti ignores in each case, so every series came
+    out with start 0 and step 1 and every scalar map was called "placeholder".  The
+    input here has a 1.5 s TR, so the old hardcoded 0.72 s CIFTI timestep would also
+    show up in a full-length series written with an unmodified header.
+
+    Parameters
+    ----------
+    tmpdir : py.path.local
+        Directory to write into.
+    debug : bool, optional
+        Print the axes found. Default: False
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("savemaplist_cifti_axes")
+    thepath, thedata = _makeparcelciftifile(tmpdir, thename="axes", numtimes=10, thestep=1.5)
+    theinput = tide_voxelData.VoxelData(thepath)
+    assert theinput.timestep == 1.5
+    numparcels = theinput.numspatiallocs
+    theroot = os.path.join(str(tmpdir), "axesout")
+
+    def _save(maplist, numpoints, theheader):
+        tide_io.savemaplist(
+            theroot,
+            maplist,
+            None,
+            (1, 1, 1, numpoints, numparcels),
+            theheader,
+            {},
+            filetype="cifti",
+            cifti_hdr=theinput.cifti_hdr,
+            savejson=False,
+        )
+
+    # a full-length series written with an unmodified header keeps the input's TR
+    _save([(thedata.T, "cleaned", "bold", None, None)], 10, theinput.copyheader())
+    thecleaned = f"{theroot}_desc-cleaned_bold.ptseries.nii"
+    assert _seriesaxisof(thecleaned) == (0.0, 1.5, 10)
+    np.testing.assert_allclose(nib.load(thecleaned).get_fdata(), thedata, rtol=1e-6)
+
+    # a lag series takes the axis it is given
+    thelags = np.arange(numparcels * 7, dtype=float).reshape((numparcels, 7))
+    _save(
+        [(thelags, "corrout", "info", "second", None)],
+        7,
+        theinput.copyheader(numtimepoints=7, tr=0.25, toffset=-0.75),
+    )
+    assert _seriesaxisof(f"{theroot}_desc-corrout_info.ptseries.nii") == (-0.75, 0.25, 7)
+
+    # each scalar map is named for its suffix
+    _save(
+        [
+            (np.array([1.0, 2.0]), "maxtime", "map", "second", None),
+            (np.array([0.5, 0.6]), "maxcorr", "map", None, None),
+        ],
+        1,
+        theinput.copyheader(numtimepoints=1),
+    )
+    for thesuffix in ["maxtime", "maxcorr"]:
+        theaxis = nib.load(f"{theroot}_desc-{thesuffix}_map.pscalar.nii").header.get_axis(0)
+        if debug:
+            print(thesuffix, list(theaxis.name))
+        assert list(theaxis.name) == [thesuffix]
+
+
 # ==================== readfromcifti ====================
 
 
@@ -163,11 +254,9 @@ def readfromcifti_dense(tmpdir, debug=False):
 
 def readfromcifti_parcellated(tmpdir, debug=False):
     """
-    A parcellated series carries a different intent code, and the reader only
-    goes looking for a TR when the intent says the file is a dense series.
-
-    So a ptseries comes back with no timestep at all, even though its SeriesAxis
-    knows perfectly well what the spacing is.
+    A parcellated series carries a different intent code (3004) from a dense one
+    (3002); the reader must take the TR from its SeriesAxis all the same.  It used to
+    look for a TR only in dense series, so a ptseries came back with no timestep.
 
     Parameters
     ----------
@@ -183,7 +272,7 @@ def readfromcifti_parcellated(tmpdir, debug=False):
     dummy, dummy2, thenftdata, dummy3, dummy4, dummy5, thetimestep = tide_io.readfromcifti(thepath)
 
     assert thenftdata.shape == (2, 10)
-    assert thetimestep is None
+    assert thetimestep == 0.72
 
 
 def readfromcifti_finds_the_extension(tmpdir, debug=False):
@@ -204,6 +293,44 @@ def readfromcifti_finds_the_extension(tmpdir, debug=False):
     theroot = thepath[: -len(".nii")]
     dummy2, dummy3, thenftdata, dummy4, dummy5, dummy6, dummy7 = tide_io.readfromcifti(theroot)
     assert thenftdata.shape == (12, 20)
+
+
+def readfromcifti_scalar_has_no_timestep(tmpdir, debug: bool = False) -> None:
+    """A CIFTI file with no series axis (here a pscalar map) has no TR to report.
+
+    Parameters
+    ----------
+    tmpdir : py.path.local
+        Temporary directory for files created by the test.
+    debug : bool, optional
+        Enable diagnostic output for the test. Default: False
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("readfromcifti_scalar_has_no_timestep")
+    thepath, dummy = _makeparcelciftifile(tmpdir, thename="forscalar")
+    theinput = tide_voxelData.VoxelData(thepath)
+    theroot = os.path.join(str(tmpdir), "scalarin")
+    tide_io.savemaplist(
+        theroot,
+        [(np.array([1.0, 2.0]), "amap", "map", None, None)],
+        None,
+        (1, 1, 1, 1, theinput.numspatiallocs),
+        theinput.copyheader(numtimepoints=1),
+        {},
+        filetype="cifti",
+        cifti_hdr=theinput.cifti_hdr,
+        savejson=False,
+    )
+    dummy, dummy2, thedata, theheader, dummy3, dummy4, thetimestep = tide_io.readfromcifti(
+        f"{theroot}_desc-amap_map.pscalar.nii"
+    )
+    assert theheader["intent_code"] == 3008
+    np.testing.assert_allclose(thedata.ravel(), [1.0, 2.0])
+    assert thetimestep is None
 
 
 def readfromcifti_missing(tmpdir, debug=False):
@@ -2396,7 +2523,9 @@ def test_ioextra(tmpdir, debug=False):
     readfromcifti_dense(tmpdir, debug=debug)
     readfromcifti_parcellated(tmpdir, debug=debug)
     readfromcifti_finds_the_extension(tmpdir, debug=debug)
+    readfromcifti_scalar_has_no_timestep(tmpdir, debug=debug)
     readfromcifti_missing(tmpdir, debug=debug)
+    savemaplist_cifti_axes(tmpdir, debug=debug)
     getciftitr_reads_the_series_axis(tmpdir, debug=debug)
     getciftitr_needs_a_series_axis(tmpdir, debug=debug)
     checkifcifti_recognises_a_cifti(tmpdir, debug=debug)
