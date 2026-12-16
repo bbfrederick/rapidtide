@@ -295,6 +295,44 @@ def readfromcifti_finds_the_extension(tmpdir, debug=False):
     assert thenftdata.shape == (12, 20)
 
 
+def readfromcifti_scalar_has_no_timestep(tmpdir, debug: bool = False) -> None:
+    """A CIFTI file with no series axis (here a pscalar map) has no TR to report.
+
+    Parameters
+    ----------
+    tmpdir : py.path.local
+        Temporary directory for files created by the test.
+    debug : bool, optional
+        Enable diagnostic output for the test. Default: False
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("readfromcifti_scalar_has_no_timestep")
+    thepath, dummy = _makeparcelciftifile(tmpdir, thename="forscalar")
+    theinput = tide_voxelData.VoxelData(thepath)
+    theroot = os.path.join(str(tmpdir), "scalarin")
+    tide_io.savemaplist(
+        theroot,
+        [(np.array([1.0, 2.0]), "amap", "map", None, None)],
+        None,
+        (1, 1, 1, 1, theinput.numspatiallocs),
+        theinput.copyheader(numtimepoints=1),
+        {},
+        filetype="cifti",
+        cifti_hdr=theinput.cifti_hdr,
+        savejson=False,
+    )
+    dummy, dummy2, thedata, theheader, dummy3, dummy4, thetimestep = tide_io.readfromcifti(
+        f"{theroot}_desc-amap_map.pscalar.nii"
+    )
+    assert theheader["intent_code"] == 3008
+    np.testing.assert_allclose(thedata.ravel(), [1.0, 2.0])
+    assert thetimestep is None
+
+
 def readfromcifti_missing(tmpdir, debug=False):
     """
     A name that resolves to nothing is an error, not an empty result.
@@ -2485,6 +2523,7 @@ def test_ioextra(tmpdir, debug=False):
     readfromcifti_dense(tmpdir, debug=debug)
     readfromcifti_parcellated(tmpdir, debug=debug)
     readfromcifti_finds_the_extension(tmpdir, debug=debug)
+    readfromcifti_scalar_has_no_timestep(tmpdir, debug=debug)
     readfromcifti_missing(tmpdir, debug=debug)
     savemaplist_cifti_axes(tmpdir, debug=debug)
     getciftitr_reads_the_series_axis(tmpdir, debug=debug)
