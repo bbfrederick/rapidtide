@@ -1329,9 +1329,9 @@ def arbcorr(
     Fs2 : float
         Sampling frequency of the second signal (Hz).
     start1 : float, optional
-        Start time of the first signal (default is 0.0).
+        Time of the first sample of the first signal, in seconds (default is 0.0).
     start2 : float, optional
-        Start time of the second signal (default is 0.0).
+        Time of the first sample of the second signal, in seconds (default is 0.0).
     windowfunc : str, optional
         Window function used for normalization (default is "hamming").
     method : str, optional
@@ -1358,6 +1358,8 @@ def arbcorr(
     - Normalization is applied using a detrend order of 1 and the specified window function.
     - The cross-correlation is computed using FFT convolution for efficiency.
     - The zero-lag point is determined as the index of the minimum absolute value in the time axis.
+    - Sign convention: if the second signal is the first one delayed by ``d`` seconds, the
+      peak is at a lag of ``-d``.  Identical signals with the same start time peak at 0.
 
     Examples
     --------
@@ -1379,11 +1381,10 @@ def arbcorr(
     norm1 = tide_math.corrnormalize(matchedinput1, detrendorder=1, windowfunc=windowfunc)
     norm2 = tide_math.corrnormalize(matchedinput2, detrendorder=1, windowfunc=windowfunc)
     thexcorr_y = signal.fftconvolve(norm1, norm2[::-1], mode="full")
+    # correlation_lags gives the lag of each point of this exact "full" layout (zero lag
+    # at index len(norm2) - 1), for any pair of lengths
     thexcorr_x = (
-        np.linspace(0.0, len(thexcorr_y) / corrFs, num=len(thexcorr_y), endpoint=False)
-        - (len(norm1) // 2 + len(norm2) // 2) / corrFs
-        + start1
-        - start2
+        signal.correlation_lags(len(norm1), len(norm2), mode="full") / corrFs + start1 - start2
     )
     zeroloc = int(np.argmin(np.fabs(thexcorr_x)))
     LGR.debug(f"len(norm1) = {len(norm1)}")
@@ -1869,12 +1870,26 @@ def convolve_weighted_fft(
             )
         )
         ret = irfftn(
-            gccproduct(fft1, fft2, weighting, compress=compress, threshfrac=threshfrac, displayplots=displayplots),
+            gccproduct(
+                fft1,
+                fft2,
+                weighting,
+                compress=compress,
+                threshfrac=threshfrac,
+                displayplots=displayplots,
+            ),
             fsize,
             axes=fftaxes,
         )[fslice].copy()
         ret = irfftn(
-            gccproduct(fft1, fft2, weighting, compress=compress, threshfrac=threshfrac, displayplots=displayplots),
+            gccproduct(
+                fft1,
+                fft2,
+                weighting,
+                compress=compress,
+                threshfrac=threshfrac,
+                displayplots=displayplots,
+            ),
             fsize,
             axes=fftaxes,
         )[fslice].copy()
@@ -1884,10 +1899,21 @@ def convolve_weighted_fft(
         fft1 = fft.fftn(in1, fsize, axes=fftaxes)
         fft2 = fft.fftn(in2, fsize, axes=fftaxes)
         theorigmax = np.max(
-            np.absolute(fft.ifftn(gccproduct(fft1, fft2, "None", threshfrac=threshfrac, compress=compress))[fslice])
+            np.absolute(
+                fft.ifftn(
+                    gccproduct(fft1, fft2, "None", threshfrac=threshfrac, compress=compress)
+                )[fslice]
+            )
         )
         ret = fft.ifftn(
-            gccproduct(fft1, fft2, weighting, compress=compress, threshfrac=threshfrac, displayplots=displayplots)
+            gccproduct(
+                fft1,
+                fft2,
+                weighting,
+                compress=compress,
+                threshfrac=threshfrac,
+                displayplots=displayplots,
+            )
         )[fslice].copy()
         ret *= theorigmax / np.max(np.absolute(ret))
 
