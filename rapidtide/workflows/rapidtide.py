@@ -300,13 +300,74 @@ def computesynctime(
     -------
     float
         The lag, in seconds, at the peak of the cross-correlation computed by
-        `rapidtide.correlate.arbcorr`.
+        `rapidtide.correlate.arbcorr`.  A regressor whose samples, as placed by
+        ``inputstarttime``, run d seconds later than the data gives -d; passing the
+        result as ``offsettime`` to `regressortimeaxis` realigns it.
     """
     # arbcorr wants the time of each signal's first sample, which is -inputstarttime
     globalcorrx, globalcorry, dummy, dummy = tide_corr.arbcorr(
         meanvec, meanfreq, inputvec, inputfreq, start2=-inputstarttime
     )
     return globalcorrx[np.argmax(globalcorry)]
+
+
+def regressortimeaxis(
+    numpoints: int, period: float, inputstarttime: float, offsettime: float
+) -> NDArray:
+    """
+    Return the time of each sample of the probe regressor, relative to the first fMRI TR.
+
+    Parameters
+    ----------
+    numpoints : int
+        Number of samples in the regressor.
+    period : float
+        Sample spacing of the regressor, in seconds.
+    inputstarttime : float
+        Start offset of the regressor in rapidtide's internal convention (see
+        `getregressorstarttime`): with no offset, its first sample is at
+        ``-inputstarttime``.
+    offsettime : float
+        Additional shift, in seconds; a positive value moves the regressor later.  To
+        undo a misalignment measured by `computesynctime`, pass the synctime itself.
+
+    Returns
+    -------
+    NDArray
+        Sample times in seconds; the first is ``offsettime - inputstarttime``.
+    """
+    return np.arange(0.0, numpoints) * period - (inputstarttime - offsettime)
+
+
+def setautosyncoffset(optiondict: dict[str, Any], synctime: float) -> None:
+    """
+    Record the regressor offset that ``--autosync`` applies.
+
+    Parameters
+    ----------
+    optiondict : dict[str, Any]
+        Run options; ``offsettime``, ``offsettime_total``, ``offsettime_autosync`` and
+        ``offsettime_total_autosync`` are set in place.
+    synctime : float
+        The lag returned by `computesynctime`.
+
+    Returns
+    -------
+    None
+
+    Notes
+    -----
+    A regressor placed d seconds too late gives ``synctime = -d``, and
+    `regressortimeaxis` moves the regressor by ``offsettime``, so offsetting by
+    ``synctime`` cancels the misalignment; offsetting by ``-synctime`` doubles it.
+    """
+    for thekey in [
+        "offsettime",
+        "offsettime_total",
+        "offsettime_autosync",
+        "offsettime_total_autosync",
+    ]:
+        optiondict[thekey] = synctime
 
 
 def rapidtide_main(argparsingfunc: Any) -> None:
@@ -1307,18 +1368,15 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     if not optiondict["useinitregressorref"]:
         synctime = computesynctime(meanvec, meanfreq, inputvec, inputfreq, inputstarttime)
         if optiondict["autosync"]:
-            optiondict["offsettime"] = -synctime
-            optiondict["offsettime_total"] = synctime
-            optiondict["offsettime_autosync"] = -synctime
-            optiondict["offsettime_total_autosync"] = synctime
+            setautosyncoffset(optiondict, synctime)
     else:
         synctime = 0.0
     LGR.info(f"synctime is {synctime}")
 
-    reference_x = np.arange(0.0, numreference) * inputperiod - (
-        inputstarttime - optiondict["offsettime"]
+    reference_x = regressortimeaxis(
+        numreference, inputperiod, inputstarttime, optiondict["offsettime"]
     )
-    LGR.info(f"total probe regressor offset is {inputstarttime + optiondict['offsettime']}")
+    LGR.info(f"total probe regressor offset is {inputstarttime - optiondict['offsettime']}")
 
     # Print out initial information
     LGR.verbose(f"there are {numreference} points in the original regressor")

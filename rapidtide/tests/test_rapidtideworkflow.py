@@ -42,6 +42,8 @@ from rapidtide.workflows.rapidtide import (
     computesynctime,
     echocancel,
     getregressorstarttime,
+    regressortimeaxis,
+    setautosyncoffset,
     setpassoptions,
 )
 
@@ -388,6 +390,31 @@ def test_computesynctime_honours_the_regressor_start():
     thesync = computesynctime(themean, thefreq, theshifted, thefreq, thestart)
 
     np.testing.assert_allclose(thesync, thealigned, atol=0.1 * thetr)
+
+
+@pytest.mark.unit
+def test_autosync_offset_cancels_a_misdeclared_start():
+    """Offsetting the regressor by its synctime must put it back where it belongs.
+
+    The regressor is the global mean itself, but its start is declared 3 s (2 TR) wrong
+    in each direction.  `setautosyncoffset` turns the synctime into the offset that
+    `regressortimeaxis` applies; the resulting axis must start at 0, the true time of the first sample.  The
+    opposite sign, used before, doubled the error to 6 s.  Odd lengths keep this
+    independent of arbcorr's even-length zero-lag handling.
+    """
+    thetr = 1.5
+    thefreq = 1.0 / thetr
+    themean = _makelfo(401, thefreq, seed=11)
+    for thedeclared in [-3.0, 3.0]:
+        thesync = computesynctime(themean, thefreq, themean.copy(), thefreq, thedeclared)
+        np.testing.assert_allclose(thesync, thedeclared, atol=1e-9)
+        thenone = regressortimeaxis(len(themean), thetr, thedeclared, 0.0)
+        theoptions = {}
+        setautosyncoffset(theoptions, thesync)
+        assert theoptions["offsettime_total"] == theoptions["offsettime"]
+        theaxis = regressortimeaxis(len(themean), thetr, thedeclared, theoptions["offsettime"])
+        np.testing.assert_allclose(thenone[0], -thedeclared)
+        np.testing.assert_allclose(theaxis, np.arange(len(themean)) * thetr, atol=1e-9)
 
 
 def _savevolume(thepath, thedata, thetr=None):
