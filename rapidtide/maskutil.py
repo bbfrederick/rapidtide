@@ -273,6 +273,47 @@ def readamask(
     return maskarray
 
 
+def unionmasks(mask1: Optional[NDArray], mask2: Optional[NDArray]) -> Optional[NDArray]:
+    """
+    Combine two masks so that a voxel is set if it is set in either one.
+
+    Use this to merge exclude masks: a voxel excluded by either mask stays excluded.
+    A missing mask (``None``) contributes nothing.
+
+    Parameters
+    ----------
+    mask1 : NDArray or None
+        First mask. Nonzero values are treated as set.
+    mask2 : NDArray or None
+        Second mask, the same shape as ``mask1``. Nonzero values are treated as set.
+
+    Returns
+    -------
+    NDArray or None
+        A new uint16 array of 0s and 1s, or ``None`` if both masks are ``None``.  The result
+        never shares memory with either input.
+
+    Raises
+    ------
+    ValueError
+        If both masks are given and their shapes differ.
+
+    Examples
+    --------
+    >>> unionmasks(np.array([1, 0, 0]), np.array([0, 0, 2]))
+    array([1, 0, 1], dtype=uint16)
+    """
+    if mask1 is None and mask2 is None:
+        return None
+    if mask1 is None:
+        return np.where(mask2 > 0, 1, 0).astype("uint16")
+    if mask2 is None:
+        return np.where(mask1 > 0, 1, 0).astype("uint16")
+    if np.shape(mask1) != np.shape(mask2):
+        raise ValueError(f"mask shapes differ: {np.shape(mask1)} and {np.shape(mask2)}")
+    return np.where((mask1 > 0) | (mask2 > 0), 1, 0).astype("uint16")
+
+
 def getmaskset(
     maskname: str,
     includename: Optional[str],

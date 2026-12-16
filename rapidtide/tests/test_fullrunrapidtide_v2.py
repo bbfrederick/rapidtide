@@ -19,8 +19,10 @@
 import os
 
 import matplotlib as mpl
+import numpy as np
 import pytest
 
+import rapidtide.io as tide_io
 from rapidtide.tests.utils import get_example_and_temp_roots, run_rapidtide
 
 pytestmark = pytest.mark.slow
@@ -41,11 +43,15 @@ def test_fullrunrapidtide_v2(debug=False, local=False, displayplots=False):
         Display plots from the test.
     """
     exampleroot, testtemproot = get_example_and_temp_roots(local)
+    # the exclude mask lies inside the brain mask, so a run that drops in-brain exclusions
+    # when a brain mask is given (audit H1) leaves it in the initial regressor mask
+    excludemaskname = os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_cerebellarmask.nii.gz")
+    outputroot = os.path.join(testtemproot, "sub-RAPIDTIDETEST2")
 
     # run rapidtide
     inputargs = [
         os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL.nii.gz"),
-        os.path.join(testtemproot, "sub-RAPIDTIDETEST2"),
+        outputroot,
         # the brain mask has to stay wider than the correlation mask here, because what
         # this test exercises is include masks that reach beyond the voxels being fitted
         "--brainmask",
@@ -57,15 +63,15 @@ def test_fullrunrapidtide_v2(debug=False, local=False, displayplots=False):
         "--globalmeaninclude",
         os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_brainmask.nii.gz"),
         "--globalmeanexclude",
-        os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_nullmask.nii.gz"),
+        excludemaskname,
         "--refineinclude",
         os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_brainmask.nii.gz"),
         "--refineexclude",
-        os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_nullmask.nii.gz"),
+        excludemaskname,
         "--offsetinclude",
         os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_brainmask.nii.gz"),
         "--offsetexclude",
-        os.path.join(exampleroot, "sub-RAPIDTIDETESTSMALL_nullmask.nii.gz"),
+        excludemaskname,
         "--spatialfilt",
         "-1",
         "--savelags",
@@ -102,6 +108,18 @@ def test_fullrunrapidtide_v2(debug=False, local=False, displayplots=False):
     if debug:
         print(inputargs)
     run_rapidtide(inputargs)
+
+    # excluded voxels must not contribute to the initial regressor
+    excludemask = tide_io.readfromnifti(excludemaskname)[1] > 0
+    initregressormask = (
+        tide_io.readfromnifti(f"{outputroot}_desc-initregressor_mask.nii.gz")[1] > 0
+    )
+    assert excludemask.sum() > 0
+    assert initregressormask.sum() > 0
+    assert not np.any(initregressormask & excludemask), (
+        f"{np.sum(initregressormask & excludemask)} excluded voxels are in the "
+        "initial regressor mask"
+    )
 
 
 if __name__ == "__main__":

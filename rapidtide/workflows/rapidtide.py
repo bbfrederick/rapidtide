@@ -632,11 +632,10 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             debug=optiondict["debug"],
         )
     )
-    if internalinvbrainmask is not None:
-        if internalinitregressorexcludemask is not None:
-            internalinitregressorexcludemask *= internalinvbrainmask
-        else:
-            internalinitregressorexcludemask = internalinvbrainmask
+    # exclude anything the user excluded OR that is outside the brain
+    internalinitregressorexcludemask = tide_mask.unionmasks(
+        internalinitregressorexcludemask, internalinvbrainmask
+    )
     if theinputdata.spatial_valid_mask is not None:
         if internalinitregressorincludemask is None:
             internalinitregressorincludemask = theinputdata.spatial_valid_mask.astype(np.uint16)
@@ -655,11 +654,10 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         tolerance=optiondict["spatialtolerance"],
         debug=optiondict["debug"],
     )
-    if internalinvbrainmask is not None:
-        if internalrefineexcludemask is not None:
-            internalrefineexcludemask *= internalinvbrainmask
-        else:
-            internalrefineexcludemask = internalinvbrainmask
+    # exclude anything the user excluded OR that is outside the brain
+    internalrefineexcludemask = tide_mask.unionmasks(
+        internalrefineexcludemask, internalinvbrainmask
+    )
 
     internaloffsetincludemask, internaloffsetexcludemask, dummy = tide_mask.getmaskset(
         "offset",
@@ -673,11 +671,10 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         tolerance=optiondict["spatialtolerance"],
         debug=optiondict["debug"],
     )
-    if internalinvbrainmask is not None:
-        if internaloffsetexcludemask is not None:
-            internaloffsetexcludemask *= internalinvbrainmask
-        else:
-            internaloffsetexcludemask = internalinvbrainmask
+    # exclude anything the user excluded OR that is outside the brain
+    internaloffsetexcludemask = tide_mask.unionmasks(
+        internaloffsetexcludemask, internalinvbrainmask
+    )
     tide_util.logmem("after setting masks")
 
     # read or make a mask of where to calculate the correlations

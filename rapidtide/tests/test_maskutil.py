@@ -463,6 +463,52 @@ def getregionsignal_masked_pca_tests(debug=False):
     )
 
 
+def unionmasks_tests(debug: bool = False) -> None:
+    """Verify unionmasks combines exclude masks as a union and never aliases its inputs.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("unionmasks_tests")
+    userexclude = np.array([1, 1, 0, 0, 0], dtype=np.uint16)
+    outsidebrain = np.array([0, 1, 1, 0, 0], dtype=np.uint16)
+
+    # a voxel excluded by either mask stays excluded - in particular, an in-brain voxel
+    # excluded by the user (index 0) must survive combining with the outside-brain mask
+    theunion = tide_maskutil.unionmasks(userexclude, outsidebrain)
+    np.testing.assert_array_equal(theunion, [1, 1, 1, 0, 0])
+    assert theunion.dtype == np.uint16
+
+    # nonzero values other than 1 count as set, and the result is 0/1
+    np.testing.assert_array_equal(
+        tide_maskutil.unionmasks(np.array([0.0, 2.5, 0.0]), np.array([0, 0, 7])), [0, 1, 1]
+    )
+
+    # missing masks contribute nothing
+    assert tide_maskutil.unionmasks(None, None) is None
+    np.testing.assert_array_equal(tide_maskutil.unionmasks(None, outsidebrain), outsidebrain)
+    np.testing.assert_array_equal(tide_maskutil.unionmasks(userexclude, None), userexclude)
+
+    # the result is always a new array, so later in-place changes cannot leak between masks
+    for theresult in [
+        tide_maskutil.unionmasks(userexclude, outsidebrain),
+        tide_maskutil.unionmasks(None, outsidebrain),
+        tide_maskutil.unionmasks(userexclude, None),
+    ]:
+        assert not np.shares_memory(theresult, userexclude)
+        assert not np.shares_memory(theresult, outsidebrain)
+
+    with pytest.raises(ValueError):
+        tide_maskutil.unionmasks(userexclude, np.zeros(4, dtype=np.uint16))
+
+
 def test_maskutil(debug=False, displayplots=False):
     """
     Verify maskutil.
@@ -482,6 +528,7 @@ def test_maskutil(debug=False, displayplots=False):
     getregionsignal_tests(debug=debug)
     getregionsignal_masked_pca_tests(debug=debug)
     saveregionaltimeseries_tests(debug=debug)
+    unionmasks_tests(debug=debug)
 
 
 if __name__ == "__main__":
