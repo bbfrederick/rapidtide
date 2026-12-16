@@ -23,7 +23,7 @@ import platform
 import sys
 import warnings
 from pathlib import Path
-from typing import Any, Tuple
+from typing import Any, Optional, Tuple
 
 import numpy as np
 from numpy.typing import DTypeLike, NDArray
@@ -237,6 +237,76 @@ def setpassoptions(passdict: Any, optiondict: Any) -> None:
     """
     for key, value in passdict.items():
         optiondict[key] = value
+
+
+def getregressorstarttime(userstarttime: Optional[float], filestarttime: Optional[float]) -> float:
+    """
+    Decide the probe regressor's start offset, in rapidtide's internal convention.
+
+    Rapidtide's ``inputstarttime`` (``--regressorstart``) is the delay into the regressor
+    file that corresponds to the first fMRI TR, so the first regressor sample sits at time
+    ``-inputstarttime``.  A BIDS ``StartTime`` is the time of the first sample relative to
+    the first fMRI volume, so it has the opposite sign.  Rapidtide writes its own regressor
+    outputs with ``StartTime = -inputstarttime``, and this is the inverse of that.
+
+    Parameters
+    ----------
+    userstarttime : float or None
+        The value given with ``--regressorstart``, already in the internal convention, or
+        None if the option was not given.  Takes precedence over the file.
+    filestarttime : float or None
+        The start time read from the regressor file (the BIDS ``StartTime``: time of the
+        first sample), or None if the file does not specify one.
+
+    Returns
+    -------
+    float
+        The internal start offset: ``userstarttime`` if given, else ``-filestarttime``,
+        else 0.0.
+    """
+    if userstarttime is not None:
+        return userstarttime
+    if filestarttime is not None:
+        return 0.0 - filestarttime  # not -filestarttime, which gives -0.0 for 0.0
+    LGR.warning("no regressor start time specified - defaulting to 0.0")
+    return 0.0
+
+
+def computesynctime(
+    meanvec: NDArray,
+    meanfreq: float,
+    inputvec: NDArray,
+    inputfreq: float,
+    inputstarttime: float,
+) -> float:
+    """
+    Find the lag between the global mean signal and an external probe regressor.
+
+    Parameters
+    ----------
+    meanvec : NDArray
+        Global mean timecourse of the fMRI data; its first sample is at time 0.
+    meanfreq : float
+        Sampling frequency of ``meanvec``, in Hz.
+    inputvec : NDArray
+        The external probe regressor.
+    inputfreq : float
+        Sampling frequency of ``inputvec``, in Hz.
+    inputstarttime : float
+        Start offset of the regressor in rapidtide's internal convention (see
+        `getregressorstarttime`): its first sample is at time ``-inputstarttime``.
+
+    Returns
+    -------
+    float
+        The lag, in seconds, at the peak of the cross-correlation computed by
+        `rapidtide.correlate.arbcorr`.
+    """
+    # arbcorr wants the time of each signal's first sample, which is -inputstarttime
+    globalcorrx, globalcorry, dummy, dummy = tide_corr.arbcorr(
+        meanvec, meanfreq, inputvec, inputfreq, start2=-inputstarttime
+    )
+    return globalcorrx[np.argmax(globalcorry)]
 
 
 def rapidtide_main(argparsingfunc: Any) -> None:
@@ -1213,26 +1283,20 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             dummy,
         ) = tide_io.readvectorsfromtextfile(regressorfilename, onecol=True)
         inputfreq = optiondict["inputfreq"]
-        inputstarttime = optiondict["inputstarttime"]
+        inputstarttime = getregressorstarttime(optiondict["inputstarttime"], filestarttime)
         if not optiondict["inputfreq_nondefault"]:
             # user did not set inputfreq on the command line
             if fileinputfreq is not None:
                 inputfreq = fileinputfreq
             else:
                 LGR.warning(f"no regressor frequency specified - defaulting to {inputfreq} (1/tr)")
-        if inputstarttime is None:
-            if filestarttime is not None:
-                inputstarttime = filestarttime
-            else:
-                LGR.warning("no regressor start time specified - defaulting to 0.0")
-                inputstarttime = 0.0
         inputperiod = 1.0 / inputfreq
     numreference = len(inputvec)
     optiondict["inputfreq"] = inputfreq
     optiondict["inputstarttime"] = inputstarttime
     LGR.debug(
         "Regressor start time, end time, and step: {:.3f}, {:.3f}, {:.3f}".format(
-            -inputstarttime, inputstarttime + numreference * inputperiod, inputperiod
+            -inputstarttime, -inputstarttime + numreference * inputperiod, inputperiod
         )
     )
     LGR.verbose("Input vector")
@@ -1241,10 +1305,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     LGR.verbose(f"input start time: {inputstarttime:.3f}")
 
     if not optiondict["useinitregressorref"]:
-        globalcorrx, globalcorry, dummy, dummy = tide_corr.arbcorr(
-            meanvec, meanfreq, inputvec, inputfreq, start2=(inputstarttime)
-        )
-        synctime = globalcorrx[np.argmax(globalcorry)]
+        synctime = computesynctime(meanvec, meanfreq, inputvec, inputfreq, inputstarttime)
         if optiondict["autosync"]:
             optiondict["offsettime"] = -synctime
             optiondict["offsettime_total"] = synctime
