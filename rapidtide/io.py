@@ -157,7 +157,8 @@ def readfromcifti(
     cifti_hdr = cifti.header
     nifti_hdr = cifti.nifti_header
 
-    if nifti_hdr["intent_code"] == 3002:
+    # 3002 is a dense series (dtseries), 3004 a parcellated one (ptseries)
+    if nifti_hdr["intent_code"] in (3002, 3004):
         timestep, starttime = getciftitr(cifti_hdr)
     else:
         timestep, starttime = None, None
@@ -843,8 +844,9 @@ def savemaplist(
 
     Notes
     -----
-    - For CIFTI files, if the data is a series (multi-dimensional), it is saved with
-      the provided names; otherwise, it uses temporal offset and step information.
+    - For CIFTI files, a series (multi-dimensional) map gets a series axis that starts at
+      ``theheader["toffset"]`` with step ``theheader["pixdim"][4]``; a scalar map gets a
+      scalar axis whose single map is named for its suffix.
     - The function uses `makedestarray` to prepare the output array and `populatemap`
       to copy data into the array based on valid voxels.
     - If `savejson` is True, a JSON file is created for each map with metadata
@@ -934,6 +936,8 @@ def savemaplist(
             elif filetype == "nifti":
                 savetonifti(outmaparray.reshape(destshape), theheader, savename)
             else:
+                # a series takes its time (or lag) axis from the header; a scalar map is
+                # named for its suffix
                 isseries = len(outmaparray.shape) != 1
                 if isseries:
                     savetocifti(
@@ -942,7 +946,8 @@ def savemaplist(
                         theheader,
                         savename,
                         isseries=isseries,
-                        names=[mapsuffix],
+                        start=float(theheader["toffset"]),
+                        step=float(theheader["pixdim"][4]),
                     )
                 else:
                     savetocifti(
@@ -951,8 +956,7 @@ def savemaplist(
                         theheader,
                         savename,
                         isseries=isseries,
-                        start=theheader["toffset"],
-                        step=theheader["pixdim"][4],
+                        names=[mapsuffix],
                     )
 
 

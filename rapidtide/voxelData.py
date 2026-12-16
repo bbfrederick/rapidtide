@@ -244,6 +244,7 @@ class VoxelData:
     nativefmrishape = None
     validvoxels = None
     cifti_hdr = None
+    ciftitimestep = None
     filetype = None
     spatial_valid_mask = None
     timestamps = None
@@ -418,7 +419,8 @@ class VoxelData:
 
         # correct some fields if necessary
         if self.filetype == "cifti":
-            self.timestep = 0.72  # this is wrong and is a hack until I can parse CIFTI XML
+            # the TR comes from the file's series axis; a file without one has no time step
+            self.timestep = 1.0 if self.ciftitimestep is None else self.ciftitimestep
             self.toffset = 0.0
         else:
             if self.filetype == "text":
@@ -473,8 +475,11 @@ class VoxelData:
         Notes
         -----
         For CIFTI files:
-            - Time dimension is updated to numtimepoints
+            - Time dimension is updated to numtimepoints if provided
             - Space dimension is set to self.numspatiallocs
+            - pixdim[4] is set to tr, or to the data's timestep if tr is None
+            - toffset is set to toffset, or to the data's start time if toffset is None
+            These two fields carry the series axis to `rapidtide.io.savemaplist`.
         For other file types:
             - Time dimension is updated to numtimepoints (index 4)
             - Dimension index 0 is updated based on numtimepoints (4 for >1, 3 for 1)
@@ -494,10 +499,15 @@ class VoxelData:
             if self.filetype == "zarr" and toffset is None:
                 thisheader["toffset"] = self.toffset + self.validstart * self.timestep
             if self.filetype == "cifti":
+                # the embedded NIfTI header does not carry the CIFTI time axis, so always
+                # set the step and start that savemaplist writes into a series axis
                 timeindex = thisheader["dim"][0] - 1
                 spaceindex = thisheader["dim"][0]
-                thisheader["dim"][timeindex] = numtimepoints
+                if numtimepoints is not None:
+                    thisheader["dim"][timeindex] = numtimepoints
                 thisheader["dim"][spaceindex] = self.numspatiallocs
+                thisheader["pixdim"][4] = self.timestep if tr is None else tr
+                thisheader["toffset"] = self.toffset if toffset is None else toffset
             else:
                 if numtimepoints is not None:
                     thisheader["dim"][4] = numtimepoints
@@ -645,7 +655,7 @@ class VoxelData:
                     self.nim_hdr,
                     self.thedims,
                     self.thesizes,
-                    dummy,
+                    self.ciftitimestep,
                 ) = tide_io.readfromcifti(self.filename)
                 self.nim = None
             else:
