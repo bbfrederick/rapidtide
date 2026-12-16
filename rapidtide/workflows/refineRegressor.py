@@ -335,6 +335,29 @@ class RegressorRefiner:
         self.includemask = includemask
         self.excludemask = excludemask
 
+    def setthresholds(self, ampthresh: float, offsettime: float) -> None:
+        """
+        Update the per-pass amplitude threshold and offset time.
+
+        Both values can change between passes (``ampthresh`` from the significance
+        estimate, ``offsettime`` from ``refineoffset``), so they must be pushed to the
+        refiner before each call to `makemask` and `alignvoxels`.
+
+        Parameters
+        ----------
+        ampthresh : float
+            Minimum lag strength for a voxel to be included in the refine mask.
+        offsettime : float
+            Offset time in seconds.  The refine mask lag window is centered on it, and
+            voxel timecourses are aligned to it.
+
+        Returns
+        -------
+        None
+        """
+        self.ampthresh = ampthresh
+        self.offsettime = offsettime
+
     def _allocatemem(self, pid: Any) -> int:
         """
         Allocate memory for refinement arrays using shared memory if specified.
@@ -1069,7 +1092,10 @@ def refineRegressor(
     -----
     - This function modifies `optiondict` in-place, updating offset times and other parameters.
     - The function uses `theRegressorRefiner` to perform various refinement steps including:
-      `setmasks`, `makemask`, `alignvoxels`, `prenormalize`, and `refine`.
+      `setmasks`, `setthresholds`, `makemask`, `alignvoxels`, `prenormalize`, and `refine`.
+    - The current ``optiondict["ampthresh"]`` and ``optiondict["offsettime"]`` are pushed to
+      `theRegressorRefiner` on every call, so the refine mask and timecourse alignment use the
+      values for this pass.
     - If `refinedespeckled` is False and `despeckle_passes` > 0, the exclude mask for refinement
       is adjusted to include voxels being despeckled.
     - The function may exit early if no voxels qualify for refinement.
@@ -1147,6 +1173,8 @@ def refineRegressor(
     theRegressorRefiner.setmasks(
         internalrefineincludemask_valid, thisinternalrefineexcludemask_valid
     )
+    # push the current pass's thresholds - they may have changed since the refiner was built
+    theRegressorRefiner.setthresholds(optiondict["ampthresh"], optiondict["offsettime"])
 
     # regenerate regressor for next pass
     # create the refinement mask

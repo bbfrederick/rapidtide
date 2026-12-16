@@ -779,45 +779,73 @@ def gethistprops(
     Returns
     -------
     tuple
-        (peakloc, peakheight, peakwidth) - peak location, height, and width
+        (peakloc, peakheight, peakwidth) - peak location (the center of the peak bin),
+        peak height (the count in that bin), and full width estimate
+
+    Notes
+    -----
+    The first bin and the last two bins are never chosen as the peak.
     """
-    thestore = np.zeros((2, histlen), dtype="float64")
     if therange is None:
-        thehist = np.histogram(indata, histlen)
+        thecounts, theedges = np.histogram(indata, histlen)
     else:
-        thehist = np.histogram(indata, histlen, therange)
-    thestore[0, :] = thehist[1][-histlen:]
-    thestore[1, :] = thehist[0][-histlen:]
-    # get starting values for the peak, ignoring first and last point of histogram
+        thecounts, theedges = np.histogram(indata, histlen, therange)
+    thecounts = thecounts.astype("float64")
+    thecenters = (theedges[1:] + theedges[:-1]) / 2.0
+
+    # find the peak, ignoring the first bin and the last two bins of the histogram.
+    # peakindex is always an absolute index into thecounts/thecenters.
     if pickleft:
-        overallmax = np.max(thestore[1, 1:-2])
-        peakindex = 1
-        i = 1
-        started = False
-        finished = False
-        while i < len(thestore[1, :] - 3) and not finished:
-            if thestore[1, i] > peakthresh * overallmax:
-                started = True
-            if thestore[1, i] > thestore[1, peakindex]:
-                peakindex = i
-            if started and (thestore[1, i] < 0.75 * thestore[1, peakindex]):
-                finished = True
-            i += 1
+        peakindex = _pickleftpeakindex(thecounts, peakthresh)
     else:
-        peakindex = np.argmax(thestore[1, 1:-2])
-    peaklag = thestore[0, peakindex + 1]
-    peakheight = thestore[1, peakindex + 1]
+        peakindex = int(np.argmax(thecounts[1:-2])) + 1
+    peaklag = thecenters[peakindex]
+    peakheight = thecounts[peakindex]
+
+    # estimate the full width from the first bin right of the peak at or below half height
     numbins = 1
     while (peakindex + numbins < histlen - 1) and (
-        thestore[1, peakindex + numbins] > peakheight / 2.0
+        thecounts[peakindex + numbins] > peakheight / 2.0
     ):
         numbins += 1
-    peakwidth = (thestore[0, peakindex + numbins] - thestore[0, peakindex]) * 2.0
+    peakwidth = (thecenters[peakindex + numbins] - thecenters[peakindex]) * 2.0
     if refine:
         peakheight, peaklag, peakwidth = tide_fit.gaussfit(
-            peakheight, peaklag, peakwidth, thestore[0, :], thestore[1, :]
+            peakheight, peaklag, peakwidth, thecenters, thecounts
         )
     return peaklag, peakheight, peakwidth
+
+
+def _pickleftpeakindex(thecounts: NDArray, peakthresh: float) -> int:
+    """Find the index of the leftmost significant peak in a histogram.
+
+    Scans the bins from left to right, skipping the first bin and the last two.  Once a
+    bin exceeds ``peakthresh`` times the overall maximum, the scan tracks the running
+    maximum and stops as soon as the counts fall below 75% of it.
+
+    Parameters
+    ----------
+    thecounts : NDArray
+        Histogram bin counts.
+    peakthresh : float
+        Fraction of the overall maximum a bin must exceed to start a peak.
+
+    Returns
+    -------
+    int
+        Absolute index into ``thecounts`` of the leftmost peak.
+    """
+    overallmax = np.max(thecounts[1:-2])
+    peakindex = 1
+    started = False
+    for i in range(1, len(thecounts) - 2):
+        if thecounts[i] > peakthresh * overallmax:
+            started = True
+        if thecounts[i] > thecounts[peakindex]:
+            peakindex = i
+        if started and (thecounts[i] < 0.75 * thecounts[peakindex]):
+            break
+    return peakindex
 
 
 def prochistogram(

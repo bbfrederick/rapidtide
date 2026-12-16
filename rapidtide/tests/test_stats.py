@@ -723,6 +723,54 @@ def makeandsavehistogram_tests(debug=False):
         assert abs(thedict[thepeakkeys[0]] - 5.0) < 1.0
 
 
+def gethistprops_location_tests(debug: bool = False) -> None:
+    """Check that gethistprops reports the center of the peak bin, in both branches.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Print the measured peak properties. Default: False
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("gethistprops_location_tests")
+    # 100 bins of width 0.1 on (0, 10).  The peak bin is [2.0, 2.1), centered at 2.05,
+    # with weaker neighbours on either side on a flat background.
+    rng = np.random.RandomState(7)
+    thedata = np.concatenate(
+        [
+            rng.uniform(0.0, 10.0, 10000),
+            np.full(5000, 2.05),
+            np.full(2500, 1.95),
+            np.full(2500, 2.15),
+        ]
+    )
+    for pickleft in [False, True]:
+        peakloc, peakheight, peakwidth = tide_stats.gethistprops(
+            thedata, 100, therange=(0.0, 10.0), pickleft=pickleft
+        )
+        if debug:
+            print(f"{pickleft=}: {peakloc=}, {peakheight=}, {peakwidth=}")
+        np.testing.assert_allclose(peakloc, 2.05, atol=1e-9)
+        thebincount = np.sum((thedata >= 2.0) & (thedata < 2.1))
+        assert peakheight == thebincount, f"{pickleft=}: height is not the peak bin's count"
+        assert peakwidth > 0.0
+
+    # pickleft must choose the left peak when it is big enough, and report its bin center
+    theleftright = np.concatenate([np.full(3000, 3.05), np.full(4000, 7.05)])
+    leftloc, _, _ = tide_stats.gethistprops(
+        theleftright, 100, therange=(0.0, 10.0), pickleft=True, peakthresh=0.33
+    )
+    rightloc, _, _ = tide_stats.gethistprops(
+        theleftright, 100, therange=(0.0, 10.0), pickleft=False
+    )
+    np.testing.assert_allclose(leftloc, 3.05, atol=1e-9)
+    np.testing.assert_allclose(rightloc, 7.05, atol=1e-9)
+
+
 def test_stats(debug=False, displayplots=False):
     """
     Verify stats.
@@ -745,6 +793,7 @@ def test_stats(debug=False, displayplots=False):
     reporting_path_tests(debug=debug)
     makehistogram_binsize_tests(debug=debug)
     makeandsavehistogram_tests(debug=debug)
+    gethistprops_location_tests(debug=debug)
 
 
 if __name__ == "__main__":
