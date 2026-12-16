@@ -30,8 +30,78 @@ import rapidtide.multiproc as tide_multiproc
 
 LGR = logging.getLogger("GENERAL")
 
-# Width-only failure flags (acceptable during despeckling since lag/amplitude are correct)
-_WIDTH_ONLY_FLAGS = np.uint32(0x0004 | 0x0008 | 0x0400 | 0x0800)
+# Initial-estimate width flags.  These do not fail the fit, so a despeckle refit that
+# carries only these is still a good fit.  The fitted-width flags (0x0400, 0x0800) are
+# different: they set fitfail, which zeroes the fit and the mask value, so they must not
+# be tolerated here.
+_INIT_WIDTH_FLAGS = np.uint32(0x0004 | 0x0008)
+
+
+def _acceptfit(despeckling: bool, maskval: int, failreason: int) -> bool:
+    """
+    Decide whether a voxel's new fit should replace its current values.
+
+    Outside despeckling every fit is stored.  During despeckling a refit replaces the
+    voxel's existing fit only if it succeeded: its mask value is nonzero and the only
+    failure flags it carries, if any, are the initial-estimate width flags.
+
+    Parameters
+    ----------
+    despeckling : bool
+        True if this is a despeckle refit.
+    maskval : int
+        Mask value returned by the fit; 0 means the fit failed.
+    failreason : int
+        Failure flags returned by the fit.
+
+    Returns
+    -------
+    bool
+        True if the new fit should be stored.
+    """
+    if not despeckling:
+        return True
+    return (maskval > 0) and ((np.uint32(failreason) & ~_INIT_WIDTH_FLAGS) == 0)
+
+
+def _despecklerange(
+    initiallag: float,
+    despeckle_thresh: float,
+    lagmin: Optional[float] = None,
+    lagmax: Optional[float] = None,
+) -> Tuple[float, float]:
+    """
+    Compute the lag search window for a despeckle refit.
+
+    The window is ``despeckle_thresh`` wide, centered on ``initiallag``, and clipped to the
+    global search range so a refit can never return a lag outside it.
+
+    Parameters
+    ----------
+    initiallag : float
+        Lag (in seconds) to center the window on.
+    despeckle_thresh : float
+        Full width of the window, in seconds.
+    lagmin : float, optional
+        Lower limit of the global search range.  No lower clipping if None.
+    lagmax : float, optional
+        Upper limit of the global search range.  No upper clipping if None.
+
+    Returns
+    -------
+    tuple of (float, float)
+        The lower and upper limits of the window.  If ``initiallag`` is so far outside the
+        global range that the clipped window is empty, the global range is returned.
+    """
+    windowmin = initiallag - despeckle_thresh / 2.0
+    windowmax = initiallag + despeckle_thresh / 2.0
+    if lagmin is not None:
+        windowmin = max(windowmin, lagmin)
+    if lagmax is not None:
+        windowmax = min(windowmax, lagmax)
+    if windowmin >= windowmax and lagmin is not None and lagmax is not None:
+        return lagmin, lagmax
+    return windowmin, windowmax
 
 
 def onesimfuncfit(
@@ -43,6 +113,8 @@ def onesimfuncfit(
     lthreshval: float = 0.0,
     fixdelay: bool = False,
     initialdelayvalue: float = 0.0,
+    lagmin: Optional[float] = None,
+    lagmax: Optional[float] = None,
     rt_floattype: DTypeLike = np.float64,
 ) -> Tuple[int, float, float, float, int, int, int, int]:
     """
@@ -72,6 +144,12 @@ def onesimfuncfit(
         Default is False.
     initialdelayvalue : float, optional
         The fixed delay value to use when `fixdelay=True`. Default is 0.0.
+    lagmin : float, optional
+        Lower limit of the global lag search range.  When `initiallag` is given, the
+        despeckle window is clipped to it.  Default is None (no clipping).
+    lagmax : float, optional
+        Upper limit of the global lag search range.  When `initiallag` is given, the
+        despeckle window is clipped to it.  Default is None (no clipping).
     rt_floattype : DTypeLike, optional
         The data type to use for floating-point values. Default is `np.float64`.
 
@@ -119,9 +197,7 @@ def onesimfuncfit(
     else:
         if initiallag is not None:
             thefitter.setguess(True, maxguess=initiallag)
-            thefitter.setrange(
-                initiallag - despeckle_thresh / 2.0, initiallag + despeckle_thresh / 2.0
-            )
+            thefitter.setrange(*_despecklerange(initiallag, despeckle_thresh, lagmin, lagmax))
         else:
             thefitter.setguess(False)
         (
@@ -147,6 +223,8 @@ def _procOneVoxelFitcorr(
     initiallag: Optional[float] = None,
     fixdelay: bool = False,
     initialdelayvalue: float = 0.0,
+    lagmin: Optional[float] = None,
+    lagmax: Optional[float] = None,
     rt_floattype: DTypeLike = np.float64,
 ) -> Tuple[int, int, float, float, float, NDArray, NDArray, float, int, int]:
     """
@@ -174,6 +252,12 @@ def _procOneVoxelFitcorr(
         If True, fixes the delay during fitting. Default is False.
     initialdelayvalue : float, optional
         Initial delay value if `fixdelay` is True. Default is 0.0.
+    lagmin : float, optional
+        Lower limit of the global lag search range, passed to `onesimfuncfit`.
+        Default is None.
+    lagmax : float, optional
+        Upper limit of the global lag search range, passed to `onesimfuncfit`.
+        Default is None.
     rt_floattype : DTypeLike, optional
         Type to use for real-valued floating-point arrays. Default is `np.float64`.
 
@@ -230,6 +314,8 @@ def _procOneVoxelFitcorr(
         fixdelay=fixdelay,
         initialdelayvalue=initialdelayvalue,
         initiallag=initiallag,
+        lagmin=lagmin,
+        lagmax=lagmax,
         rt_floattype=rt_floattype,
     )
 
@@ -328,6 +414,9 @@ def fitcorr(
         Output array for R² values, shape (n_voxels,).
     despeckling : bool, optional
         If True, performs despeckling pass, only accepting successful fits, by default False.
+        A refit succeeds if its mask value is nonzero and its only failure flags, if any,
+        are the initial-estimate width flags.  Each refit searches a window of width
+        `despeckle_thresh` around its initial lag, clipped to the fitter's search range.
     nprocs : int, optional
         Number of processes to use for multiprocessing, by default 1.
     alwaysmultiproc : bool, optional
@@ -355,7 +444,8 @@ def fitcorr(
     Notes
     -----
     The function modifies the input arrays (`lagtimes`, `lagstrengths`, `lagsigma`,
-    `gaussout`, `windowout`, `R2`, `lagmask`, `failimage`) in-place.
+    `gaussout`, `windowout`, `R2`, `lagmask`, `failimage`) in-place.  The fitter's lag
+    search range is restored to its value on entry before returning.
 
     Examples
     --------
@@ -377,6 +467,10 @@ def fitcorr(
     12345
     """
     thefitter.setcorrtimeaxis(corrtimescale)
+    # the global search range - despeckle refits narrow the fitter's range per voxel, so
+    # remember it to clip their windows and to restore it afterwards
+    globallagmin = getattr(thefitter, "lagmin", None)
+    globallagmax = getattr(thefitter, "lagmax", None)
     inputshape = np.shape(corrout)
     if initiallags is None:
         themask = None
@@ -437,6 +531,8 @@ def fitcorr(
                             initiallag=thislag,
                             fixdelay=fixdelay,
                             initialdelayvalue=thisinitialdelayvalue,
+                            lagmin=globallagmin,
+                            lagmax=globallagmax,
                             rt_floattype=rt_floattype,
                         )
                     )
@@ -476,11 +572,9 @@ def fitcorr(
             if thefitter.FML_FITFAIL & voxel[9]:
                 fitfails += 1
 
-            # if this is a despeckle pass, only accept the new values if the fit did not fail
-            # (or if only width flags are set, which is acceptable during despeckling)
+            # if this is a despeckle pass, only accept the new values if the fit succeeded
             fail_flags = np.uint32(voxel[9])
-            accept = not despeckling or fail_flags == 0 or (fail_flags & ~_WIDTH_ONLY_FLAGS) == 0
-            if accept:
+            if _acceptfit(despeckling, voxel[8], fail_flags):
                 volumetotal += voxel[1]
                 lagtimes[voxel[0]] = voxel[2]
                 lagstrengths[voxel[0]] = voxel[3]
@@ -524,6 +618,8 @@ def fitcorr(
                     initiallag=thislag,
                     fixdelay=fixdelay,
                     initialdelayvalue=thisinitialdelayvalue,
+                    lagmin=globallagmin,
+                    lagmax=globallagmax,
                     rt_floattype=rt_floattype,
                 )
                 if (
@@ -546,13 +642,9 @@ def fitcorr(
                 if thefitter.FML_FITFAIL & voxel[9]:
                     fitfails += 1
 
-                # if this is a despeckle pass, only accept the new values if the fit did not fail
-                # (or if only width flags are set, which is acceptable during despeckling)
+                # if this is a despeckle pass, only accept the new values if the fit succeeded
                 fail_flags = np.uint32(voxel[9])
-                accept = (
-                    not despeckling or fail_flags == 0 or (fail_flags & ~_WIDTH_ONLY_FLAGS) == 0
-                )
-                if accept:
+                if _acceptfit(despeckling, voxel[8], fail_flags):
                     volumetotal += voxel[1]
                     lagtimes[vox] = voxel[2]
                     lagstrengths[vox] = voxel[3]
@@ -562,6 +654,9 @@ def fitcorr(
                     R2[vox] = voxel[7]
                     lagmask[vox] = voxel[8]
                     failimage[vox] = fail_flags & 0xFFFF
+
+    if (globallagmin is not None) and (globallagmax is not None):
+        thefitter.setrange(globallagmin, globallagmax)
 
     LGR.info(f"\nSimilarity function fitted in {volumetotal} voxels")
     LGR.info(
