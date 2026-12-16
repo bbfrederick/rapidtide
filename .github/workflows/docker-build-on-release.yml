@@ -34,6 +34,9 @@ jobs:
         with:
           release-branch: 'main'
           prefix: 'v'
+          # a fixed tool version downloads straight from the release; 'latest' asks the
+          # GitHub API first, unauthenticated, and a rate-limited answer fails the step
+          tool-version: '2.9.0'
 
       - name: Direct Git Version
         id: directgitversion
