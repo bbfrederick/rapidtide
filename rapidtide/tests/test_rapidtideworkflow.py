@@ -37,7 +37,13 @@ import rapidtide.io as tide_io
 import rapidtide.resample as tide_resample
 import rapidtide.workflows.rapidtide_parser as rapidtide_parser
 from rapidtide.tests.utils import run_rapidtide
-from rapidtide.workflows.rapidtide import checkforzeromean, echocancel, setpassoptions
+from rapidtide.workflows.rapidtide import (
+    checkforzeromean,
+    computesynctime,
+    echocancel,
+    getregressorstarttime,
+    setpassoptions,
+)
 
 # ==================== checkforzeromean ====================
 
@@ -334,6 +340,54 @@ def test_echocancel_blanks_the_wrapped_in_samples(tmp_path):
 # the few tests that run to completion take a handful of seconds.
 
 THEAFFINE = np.diag([3.0, 3.0, 3.0, 1.0])
+
+
+# ==================== regressor start time (audit H2) ====================
+
+
+@pytest.mark.unit
+def test_getregressorstarttime_negates_a_bids_starttime():
+    """A BIDS StartTime is the time of the first sample; rapidtide's inputstarttime is the
+    delay into the file at the first TR, so the file's value must be negated."""
+    assert getregressorstarttime(None, 3.0) == -3.0
+    assert getregressorstarttime(None, -2.5) == 2.5
+
+
+@pytest.mark.unit
+def test_getregressorstarttime_prefers_regressorstart():
+    """--regressorstart is already in the internal convention and overrides the file,
+    including an explicit zero."""
+    assert getregressorstarttime(1.5, 3.0) == 1.5
+    assert getregressorstarttime(0.0, 3.0) == 0.0
+    assert getregressorstarttime(-1.5, None) == -1.5
+
+
+@pytest.mark.unit
+def test_getregressorstarttime_defaults_to_zero():
+    """With no start time from either source, the regressor starts with the data."""
+    assert getregressorstarttime(None, None) == 0.0
+
+
+@pytest.mark.unit
+def test_computesynctime_honours_the_regressor_start():
+    """A regressor whose file starts later than the data must sync like the aligned one.
+
+    The external regressor is the global mean with its first two samples dropped, so its
+    first sample is truly at +2 TR - the BIDS StartTime it would carry.  Its synctime must
+    match that of the unshifted copy; comparing the two cancels any fixed offset in the
+    cross-correlation itself.  Passing the start time with the wrong sign moves the
+    result by twice the start time.
+    """
+    thetr = 1.5
+    thefreq = 1.0 / thetr
+    themean = _makelfo(400, thefreq, seed=11)
+    theshifted = themean[2:]
+    thestart = getregressorstarttime(None, 2 * thetr)
+
+    thealigned = computesynctime(themean, thefreq, themean.copy(), thefreq, 0.0)
+    thesync = computesynctime(themean, thefreq, theshifted, thefreq, thestart)
+
+    np.testing.assert_allclose(thesync, thealigned, atol=0.1 * thetr)
 
 
 def _savevolume(thepath, thedata, thetr=None):
@@ -717,6 +771,56 @@ def test_a_fixed_delay_map_is_actually_applied(thetinydataset):
     )
 
     np.testing.assert_allclose(thelagtimes, 1.5, atol=1e-5)
+
+
+def test_a_written_regressor_reads_back_with_the_same_alignment(thetinydataset, tmp_path):
+    """Rapidtide's own regressor output must round-trip (audit H2).
+
+    The first run takes an external regressor with --regressorstart 3.0, so rapidtide
+    writes it back out with StartTime -3.0.  Passing that file in again, with no
+    --regressorstart, must place the regressor exactly as the first run did, so the two
+    delay maps match.  Reading StartTime with the wrong sign moves every delay by 6 s.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    tmp_path : pathlib.Path
+        Directory for the external regressor.
+    """
+    dummy, thedata, thehdr, dummy2, dummy3 = tide_io.readfromnifti(thetinydataset["fmri"])
+    themean = np.mean(thedata.reshape((-1, thedata.shape[-1])), axis=0)
+    theregressor = str(tmp_path / "meanregressor")
+    tide_io.writebidstsv(
+        theregressor,
+        themean,
+        1.0 / thetinydataset["tr"],
+        starttime=0.0,
+        columns=["mean"],
+        append=False,
+    )
+    thecommon = ["--corrmask", thetinydataset["fullmask"], "--numnull", "0"]
+
+    thefirstroot = _runtiny(
+        thetinydataset,
+        "roundtrip_first",
+        thecommon + ["--regressor", f"{theregressor}.json", "--regressorstart", "3.0"],
+    )
+    thewritten = f"{thefirstroot}_desc-initialmovingregressor_timeseries"
+    dummy, thewrittenstart, dummy2, dummy3, dummy4, dummy5, dummy6 = tide_io.readbidstsv(
+        thewritten
+    )
+    assert thewrittenstart == -3.0
+
+    thesecondroot = _runtiny(
+        thetinydataset,
+        "roundtrip_second",
+        thecommon + ["--regressor", f"{thewritten}.json:prefilt"],
+    )
+
+    thefirstlags = tide_io.readfromnifti(f"{thefirstroot}_desc-maxtime_map.nii.gz")[1]
+    thesecondlags = tide_io.readfromnifti(f"{thesecondroot}_desc-maxtime_map.nii.gz")[1]
+    np.testing.assert_allclose(np.median(thesecondlags - thefirstlags), 0.0, atol=0.1)
 
 
 def test_initialdelay_is_discarded_without_nodelayfit(thetinydataset):

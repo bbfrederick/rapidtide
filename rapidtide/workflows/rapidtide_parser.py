@@ -752,8 +752,11 @@ def _get_parser() -> Any:
         metavar="START",
         help=(
             "The time delay in seconds into the regressor "
-            "file, corresponding in the first TR of the fMRI "
-            "file (default is 0.0)."
+            "file, corresponding to the first TR of the fMRI "
+            "file. This is the negative of the BIDS StartTime "
+            "(the time of the first regressor sample). If not "
+            "set, it is taken from the regressor file's StartTime, "
+            "or 0.0 if there is none."
         ),
         default=None,
     )
