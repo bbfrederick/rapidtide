@@ -386,6 +386,100 @@ def aligntcwithref_basic(debug=False):
     assert failreason in [0, 1, 2, 3, 4, 5]
 
 
+def _broadband(numpoints: int, samplerate: float, seed: int = 1) -> np.ndarray:
+    """Build a deterministic broadband LFO-band signal (a sum of 30 random sinusoids).
+
+    Parameters
+    ----------
+    numpoints : int
+        Number of samples.
+    samplerate : float
+        Sample rate in Hz.
+    seed : int, optional
+        Seed for the frequency and phase draws. Default: 1
+
+    Returns
+    -------
+    np.ndarray
+        The signal.
+    """
+    rng = np.random.default_rng(seed)
+    t = np.arange(numpoints) / samplerate
+    return sum(
+        np.sin(2.0 * np.pi * f * t + p)
+        for f, p in zip(rng.uniform(0.01, 0.15, 30), rng.uniform(0.0, 2.0 * np.pi, 30))
+    )
+
+
+def _arbcorrpeak(*args: object, **kwargs: object) -> float:
+    """Return the lag at the peak of arbcorr's cross-correlation.
+
+    Parameters
+    ----------
+    *args : object
+        Positional arguments for arbcorr.
+    **kwargs : object
+        Keyword arguments for arbcorr.
+
+    Returns
+    -------
+    float
+        The lag in seconds at the correlation maximum.
+    """
+    thex, they, dummy, dummy2 = tide_corr.arbcorr(*args, **kwargs)
+    return float(thex[np.argmax(they)])
+
+
+def arbcorr_lag_axis(debug: bool = False) -> None:
+    """Check that arbcorr's lag axis puts the peak at the true lag, for any length.
+
+    The axis used to be centered on len1//2 + len2//2, one sample off from the true
+    zero-lag index of a "full" correlation whenever the matched length was even.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Print the measured lags. Default: False
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("arbcorr_lag_axis")
+    fs = 1.0 / 1.5
+    sig = _broadband(700, fs)
+    for n in [398, 399, 400, 401]:
+        a = sig[10 : 10 + n]
+        aligned = _arbcorrpeak(a, fs, a.copy(), fs)
+        # the second signal's first sample is 2 samples (3 s) later, and it says so
+        laterstart = _arbcorrpeak(a, fs, sig[12 : 12 + n], fs, start2=3.0)
+        # the same 3 s offset, expressed on the first signal instead
+        earlierfirst = _arbcorrpeak(sig[8 : 8 + n], fs, a, fs, start1=-3.0)
+        # the second signal is the first delayed by 3 s, with no start information
+        delayed = _arbcorrpeak(a, fs, sig[8 : 8 + n], fs)
+        if debug:
+            print(f"{n=}: {aligned=}, {laterstart=}, {earlierfirst=}, {delayed=}")
+        np.testing.assert_allclose(aligned, 0.0, atol=1e-9)
+        np.testing.assert_allclose(laterstart, 0.0, atol=1e-9)
+        np.testing.assert_allclose(earlierfirst, 0.0, atol=1e-9)
+        np.testing.assert_allclose(delayed, -3.0, atol=1e-9)
+
+    # zeroloc indexes the zero-lag point
+    thex, dummy, corrfs, zeroloc = tide_corr.arbcorr(sig[:400], fs, sig[:400], fs)
+    np.testing.assert_allclose(thex[zeroloc], 0.0, atol=1e-9)
+
+    # unequal input lengths are trimmed to match, and must not shift the result
+    np.testing.assert_allclose(_arbcorrpeak(sig[:401], fs, sig[:398], fs), 0.0, atol=1e-9)
+
+    # mixed sample rates: the result is within one sample at the common rate
+    fasts = 4.0 * fs
+    fastsig = _broadband(2800, fasts)
+    slowsig = fastsig[::4]
+    thepeak = _arbcorrpeak(slowsig, fs, fastsig, fasts)
+    assert np.fabs(thepeak) <= 1.0 / fasts + 1e-9, f"mixed-rate peak at {thepeak}"
+
+
 def test_correlate(debug=False):
     """
     Verify correlate.
@@ -408,6 +502,7 @@ def test_correlate(debug=False):
     stfft_prime_and_fastcorr(debug=debug)
     centered_convolve_and_gcc(debug=debug)
     aligntcwithref_basic(debug=debug)
+    arbcorr_lag_axis(debug=debug)
 
 
 if __name__ == "__main__":
