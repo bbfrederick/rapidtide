@@ -954,7 +954,8 @@ def _get_parser() -> Any:
             "despeckling alone in 41 of those 42 runs.  Note that it uses a spatial "
             "smoothness prior, which cannot distinguish a genuinely long delay that "
             "varies smoothly from its surroundings from a fitting error; see "
-            "--saveresolvemaps if you need to audit what it changed."
+            "--saveresolvemaps if you need to audit what it changed.  Needs volumetric "
+            "(NIFTI or Blood Zarr) input; text and CIFTI inputs are rejected."
         ),
         default=False,
     )
@@ -2229,6 +2230,16 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     if args["in_file"].endswith("txt") and args["realtr"] == "auto":
         raise ValueError(
             "Either --datatstep or --datafreq must be provided if data file is a text file."
+        )
+
+    # delay resolution grows its solution across neighbouring voxels on a 3D grid; text
+    # and CIFTI inputs have no such grid, so refuse now rather than crash after pass 1
+    if args["resolvedelays"] and (
+        tide_io.checkiftext(args["in_file"]) or tide_io.checkifcifti(args["in_file"])
+    ):
+        raise ValueError(
+            "--resolvedelays needs a volumetric (NIFTI or Blood Zarr) input; it cannot be "
+            "used with text or CIFTI data, which have no 3D voxel neighbourhood."
         )
 
     if tide_zarrio.is_zarr(args["in_file"]):

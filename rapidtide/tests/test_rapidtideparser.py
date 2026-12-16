@@ -19,6 +19,7 @@
 import os
 
 import numpy as np
+import pytest
 
 import rapidtide.workflows.rapidtide_parser as rp
 from rapidtide.tests.utils import get_examples_path, get_test_temp_path
@@ -689,6 +690,31 @@ def test_despeckle_thresh_activates_despeckle_passes(local=False):
     assert args["despeckle_passes"] == 1
 
 
+def test_resolvedelays_rejects_text_and_cifti_input(local=False):
+    """
+    --resolvedelays needs a 3D voxel grid, so text and CIFTI inputs must be refused
+    at parse time instead of crashing after the first pass's fit.
+
+    Parameters
+    ----------
+    local : bool, optional
+        Use the local mode of the test harness.
+    """
+    exroot = get_examples_path(local)
+    ttroot = get_test_temp_path(local)
+    for theinput, theextra in (
+        ("sub-NIRSRAPIDTIDETEST.txt", ["--datatstep", "0.2560"]),
+        ("sub-RAPIDTIDETEST_cifti.ptseries.nii", []),
+    ):
+        arglist = [f"{exroot}/{theinput}", f"{ttroot}/parsertestdummy", "--resolvedelays"]
+        with pytest.raises(ValueError, match="--resolvedelays needs a volumetric"):
+            rp.process_args(inputargs=arglist + theextra)
+
+    # a volumetric input is still accepted
+    args, dummy = _run_parser(["--resolvedelays"], local=local)
+    assert args["resolvedelays"]
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -703,3 +729,4 @@ if __name__ == "__main__":
     test_denoising_preserves_unrelated_user_flags(local=True)
     test_nohistzero_follows_zerooutbadfit(local=True)
     test_despeckle_thresh_activates_despeckle_passes(local=True)
+    test_resolvedelays_rejects_text_and_cifti_input(local=True)
