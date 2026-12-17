@@ -22,6 +22,7 @@ import tempfile
 
 import nibabel as nb
 import numpy as np
+import pytest
 
 import rapidtide.io as tide_io
 import rapidtide.workflows.resolvedelays as uw
@@ -1185,7 +1186,7 @@ def test_resolvefromsimfunc_rejects_a_native_space_that_is_not_3d(debug=False):
     for thebadshape in (thenumvoxels, (1, 1, 1, 1, thenumvoxels)):
         if debug:
             print(f"trying native space shape {thebadshape!r}")
-        try:
+        with pytest.raises(ValueError, match="3D native space"):
             uw.resolvefromsimfunc(
                 thecorrflat,
                 thelagaxis,
@@ -1196,10 +1197,6 @@ def test_resolvefromsimfunc_rejects_a_native_space_that_is_not_3d(debug=False):
                 (2.0, 2.0, 2.0),
                 showprogressbar=False,
             )
-        except ValueError as theerror:
-            assert "3D native space" in str(theerror)
-        else:
-            raise AssertionError(f"shape {thebadshape!r} was accepted")
 
 
 def test_resolvedelays(debug=False):
