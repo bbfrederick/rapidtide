@@ -689,6 +689,29 @@ def test_despeckle_thresh_activates_despeckle_passes(local=False):
     assert args["despeckle_passes"] == 1
 
 
+def test_zeropadding_sets_the_correlation_padding(local=False):
+    """
+    --zeropadding must reach rapidtide's correlator, overriding --corrtype whenever it
+    is given (audit M4).  It used to be parsed and ignored.
+
+    Parameters
+    ----------
+    local : bool, optional
+        Use the local mode of the test harness.
+    """
+    for theextra, theexpected in (
+        ([], -1),
+        (["--corrtype", "circular"], 0),
+        (["--corrtype", "linear"], -1),
+        (["--zeropadding", "100"], 100),
+        (["--zeropadding", "-1"], -1),
+        (["--zeropadding", "0"], 0),
+        (["--corrtype", "circular", "--zeropadding", "100"], 100),
+    ):
+        args, dummy = _run_parser(theextra, local=local)
+        assert args["corrpadding"] == theexpected, theextra
+
+
 def test_padtype_reaches_rapidtides_prefilter(local=False):
     """
     rapidtide's --padtype must set the padding of the prefilter it returns (audit M3).
@@ -719,4 +742,5 @@ if __name__ == "__main__":
     test_denoising_preserves_unrelated_user_flags(local=True)
     test_nohistzero_follows_zerooutbadfit(local=True)
     test_despeckle_thresh_activates_despeckle_passes(local=True)
+    test_zeropadding_sets_the_correlation_padding(local=True)
     test_padtype_reaches_rapidtides_prefilter(local=True)

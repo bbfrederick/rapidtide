@@ -1669,7 +1669,7 @@ def addwindowopts(parser: argparse.ArgumentParser, windowtype: str = DEFAULT_WIN
     wfunc.add_argument(
         "--zeropadding",
         dest="zeropadding",
-        action="store",
+        action=IndicateSpecifiedAction,
         type=int,
         metavar="PADVAL",
         help=(
