@@ -241,3 +241,28 @@ def test_fitcorr_despeckle_singleproc():
 def test_fitcorr_despeckle_multiproc():
     """Despeckle refits in the multiprocess path keep good fits and stay in range."""
     _check_despeckle_result(_despeckle_fitcorr(nprocs=2, alwaysmultiproc=True))
+
+
+def test_onesimfuncfit_fixed_delay_reads_the_nearest_sample():
+    """A fixed delay is read off the lag axis at its nearest sample, and one beyond the
+    axis reads the end sample instead of indexing past it (audit M10)."""
+    fitter = _DummyFitter()
+    corr = np.arange(101, dtype=float)  # each value is its own index
+    for thedelay, theindex in (
+        (1.0, 60),  # on a sample
+        (0.04, 50),  # nearer the sample below; bisect_left took the one above
+        (0.06, 51),  # nearer the sample above
+        (-5.0, 0),
+        (5.0, 100),
+        (7.0, 100),  # past the end of the axis: used to raise IndexError
+        (-7.0, 0),
+    ):
+        maxindex, maxlag, maxval, maxsigma, maskval, peakstart, peakend, failreason = (
+            onesimfuncfit(corr, fitter, fixdelay=True, initialdelayvalue=thedelay)
+        )
+        assert maxindex == theindex
+        assert maxval == float(theindex)
+        assert maxlag == thedelay
+        assert peakstart == peakend == theindex
+        assert maskval == 1
+        assert failreason == 0

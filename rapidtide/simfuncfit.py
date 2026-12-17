@@ -16,7 +16,6 @@
 #   limitations under the License.
 #
 #
-import bisect
 import gc
 import logging
 from typing import Any, Callable, Optional, Tuple, Union
@@ -27,6 +26,7 @@ from tqdm import tqdm
 
 import rapidtide.fit as tide_fit
 import rapidtide.multiproc as tide_multiproc
+import rapidtide.util as tide_util
 
 LGR = logging.getLogger("GENERAL")
 
@@ -169,7 +169,9 @@ def onesimfuncfit(
     Notes
     -----
     When `fixdelay=True`, the function bypasses the fitting process and returns
-    precomputed values based on `initialdelayvalue`.
+    precomputed values based on `initialdelayvalue`: the lag is `initialdelayvalue`
+    itself, and the value is read from the lag axis sample nearest to it (the end
+    sample if it lies outside the axis).
 
     Examples
     --------
@@ -188,7 +190,7 @@ def onesimfuncfit(
     if fixdelay:
         failreason = np.uint32(0)
         maxlag = initialdelayvalue
-        maxindex = np.int16(bisect.bisect_left(thefitter.corrtimeaxis, initialdelayvalue))
+        maxindex = np.int16(tide_util.valtoindex(thefitter.corrtimeaxis, initialdelayvalue))
         maxval = correlationfunc[maxindex]
         maxsigma = 1.0
         maskval = np.uint16(1)
