@@ -4384,8 +4384,14 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                 # generate a neglogp map
                 neglog10pmap = np.zeros_like(lagstrengths)
                 for voxel in range(neglog10pmap.shape[0]):
+                    # with --bipolar the null fit is of the peak magnitude, so look
+                    # up the magnitude, or every negative correlation gets p = 1
                     neglog10pmap[voxel] = tide_stats.neglog10pfromr(
-                        lagstrengths[voxel],
+                        (
+                            np.fabs(lagstrengths[voxel])
+                            if optiondict["bipolar"]
+                            else lagstrengths[voxel]
+                        ),
                         sigfit,
                         neglogpmax=neglogpmax,
                         debug=optiondict["debug"],

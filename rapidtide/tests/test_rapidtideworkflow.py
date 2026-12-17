@@ -1755,3 +1755,75 @@ if __name__ == "__main__":
     if reporoot not in sys.path:
         sys.path.insert(0, reporoot)
     sys.exit(pytest.main([thisfile, "-v", "--import-mode=importlib"]))
+
+
+# ==================== --bipolar significance uses the correlation's magnitude ====================
+
+
+def test_bipolar_significance_counts_anticorrelated_voxels(tmp_path) -> None:
+    """With --bipolar, nulls and p values are on the magnitude of the correlation (audit M19).
+
+    The null fit's thresholds used two tailed percentiles on what was already a fit of the
+    magnitude, and the p value map looked up the signed correlation, so every
+    anticorrelated voxel came out at p = 1 however strong it was.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Directory for the synthetic dataset and the outputs.
+    """
+    thexsize, theysize, thenumslices, thetimepoints, thetr = 6, 6, 2, 200, 1.5
+    thesignal = _makelfo(thetimepoints, 1.0 / thetr, seed=3)
+    thesignal /= np.std(thesignal)
+    therng = np.random.RandomState(1)
+    thedata = np.zeros((thexsize, theysize, thenumslices, thetimepoints), dtype=np.float32)
+    thesigns = np.where(np.arange(thexsize * theysize * thenumslices) % 3 == 0, 1.0, -1.0)
+    for theindex, (thex, they, thez) in enumerate(np.ndindex(thexsize, theysize, thenumslices)):
+        thedata[thex, they, thez, :] = (
+            100.0 + 5.0 * thesigns[theindex] * thesignal + therng.normal(0.0, 5.0, thetimepoints)
+        )
+    thefmri = _savevolume(str(tmp_path / "bipolar.nii.gz"), thedata, thetr=thetr)
+    themask = _savevolume(
+        str(tmp_path / "full.nii.gz"),
+        np.ones((thexsize, theysize, thenumslices), dtype=np.float32),
+    )
+    theregressor = str(tmp_path / "signal")
+    tide_io.writebidstsv(
+        theregressor, thesignal, 1.0 / thetr, starttime=0.0, columns=["signal"], append=False
+    )
+
+    theoutputroot = str(tmp_path / "bipolarsig")
+    run_rapidtide(
+        [
+            thefmri,
+            theoutputroot,
+            "--passes",
+            "1",
+            "--nprocs",
+            "1",
+            "--nodenoise",
+            "--numnull",
+            "1000",
+            "--bipolar",
+            "--corrmask",
+            themask,
+            "--regressor",
+            f"{theregressor}.json",
+        ]
+    )
+
+    thecorr = _readmap(theoutputroot, "maxcorr").ravel()
+    theneglogp = _readmap(theoutputroot, "neglog10p").ravel()
+    theoptions = _readrunoptions(theoutputroot)
+    thepositive, thenegative = thesigns > 0.0, thesigns < 0.0
+    assert np.all(thecorr[thepositive] > 0.0)
+    assert np.all(thecorr[thenegative] < 0.0)
+    # the voxels' strengths match in magnitude, so their p values must too
+    assert np.median(theneglogp[thenegative]) > 1.3
+    assert np.median(theneglogp[thenegative]) == pytest.approx(
+        np.median(theneglogp[thepositive]), abs=0.3
+    )
+    # and the fitted threshold agrees with the one read straight from the nulls
+    assert theoptions["p_lt_0p050_pass1_fitthresh"] == pytest.approx(
+        theoptions["p_lt_0p050_pass1_thresh.txt"], abs=0.02
+    )

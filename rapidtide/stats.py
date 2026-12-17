@@ -260,7 +260,10 @@ def sigFromDistributionData(
     displayplots : bool, optional
         If True, display diagnostic plots. Default: False
     twotail : bool, optional
-        If True, calculate two-tailed thresholds. Default: False
+        If True, the values are signed and an extreme value in either direction counts
+        (as with a bipolar fit), so the thresholds are on the magnitude: both the data
+        percentiles and the fit use abs(vallist), and the percentiles are not adjusted.
+        Compare the thresholds with the magnitude of a value. Default: False
     nozero : bool, optional
         If True, exclude zero values. Default: False
     dosighistfit : bool, optional
@@ -273,6 +276,10 @@ def sigFromDistributionData(
     tuple
         (pcts_data, pcts_fit, histfit) - percentiles from data, fitted distribution, and fit parameters
     """
+    # a two tailed test thresholds the magnitude, so work on that throughout - the fit
+    # only ever sees the positive values, so the percentiles need no adjustment
+    if twotail:
+        vallist = np.fabs(vallist)
     # check to make sure there are nonzero values first
     if len(np.where(vallist != 0.0)[0]) == 0:
         print("no nonzero values - skipping percentile calculation")
@@ -299,9 +306,6 @@ def sigFromDistributionData(
                 nozero=nozero,
                 debug=debug,
             )
-    if twotail:
-        thepercentiles = 1.0 - (1.0 - thepercentiles) / 2.0
-        print(f"thepercentiles adapted for two tailed distribution: {thepercentiles}")
     pcts_data = getfracvals(vallist, thepercentiles, nozero=nozero)
     if dosighistfit:
         pcts_fit = getfracvalsfromfit(histfit, thepercentiles)
