@@ -1306,6 +1306,8 @@ def addfilteropts(
     Notes
     -----
     - The `--filterband` argument allows selection of predefined frequency bands.
+      Giving it also sets `filterband_nondefault`, so presets can tell a chosen band
+      from the default.
     - The `--filterfreqs` and `--filterstopfreqs` arguments allow custom frequency
       filtering, with `--filterstopfreqs` requiring `--filterfreqs` to be specified.
     - When `details=True`, additional options such as `--filtertype`, `--butterorder`,
@@ -1322,7 +1324,7 @@ def addfilteropts(
     filt_opts.add_argument(
         "--filterband",
         dest="filterband",
-        action="store",
+        action=IndicateSpecifiedAction,
         type=str,
         choices=[
             "None",
