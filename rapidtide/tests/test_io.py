@@ -1715,6 +1715,10 @@ def sliceoffsetmap_follows_the_slice_axis(debug=False):
         assert tide_io.sliceoffsetmapname(
             os.path.join("out", f"sub-01_desc-{theending}_map.nii.gz")
         ) == os.path.join("out", "sub-01_desc-sliceoffset_map.nii.gz")
+    # a delay map named some other way gets the map that would sit beside it
+    assert tide_io.sliceoffsetmapname(os.path.join("out", "mydelays.nii.gz")) == os.path.join(
+        "out", "mydelays_desc-sliceoffset_map.nii.gz"
+    )
 
 
 def getslicetimesfromfile_text(debug=False):

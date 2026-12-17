@@ -1190,6 +1190,7 @@ def test_slicetimes_put_the_delays_in_acquisition_time(theslicetimeddataset):
             ("none", []),
             ("fractions", ["--slicetimes", thedataset["fractionfile"]]),
             ("sidecar", ["--slicetimes", thedataset["sidecar"]]),
+            ("norefine", ["--slicetimes", thedataset["fractionfile"], "--norefinedelay"]),
         )
     }
     theslicetimes = np.broadcast_to(thedataset["slicetimes"], thedataset["shape"])
@@ -1200,13 +1201,16 @@ def test_slicetimes_put_the_delays_in_acquisition_time(theslicetimeddataset):
     np.testing.assert_allclose(
         theuncorrectedmeans - theuncorrectedmeans[0], -thedataset["slicetimes"], atol=0.1
     )
-    for thename in ("fractions", "sidecar"):
+    for thename in ("fractions", "sidecar", "norefine"):
         np.testing.assert_allclose(_readmap(theroots[thename], "sliceoffset"), theslicetimes)
         np.testing.assert_allclose(
             themaxtimes[thename], themaxtimes["none"] + theslicetimes, atol=1e-5
         )
         assert np.ptp(np.mean(themaxtimes[thename], axis=(0, 1))) < 0.1
     assert not os.path.exists(f"{theroots['none']}_desc-sliceoffset_map.nii.gz")
+    # without delay refinement there is no refined map, and maxtime is still corrected
+    assert os.path.exists(f"{theroots['fractions']}_desc-maxtimerefined_map.nii.gz")
+    assert not os.path.exists(f"{theroots['norefine']}_desc-maxtimerefined_map.nii.gz")
 
 
 def test_slice_offsets_come_back_out_downstream(theslicetimeddataset, tmp_path):
@@ -1236,6 +1240,15 @@ def test_slice_offsets_come_back_out_downstream(theslicetimeddataset, tmp_path):
     thelonely = str(tmp_path / "lonely_desc-maxtime_map.nii.gz")
     _savevolume(thelonely, theuncorrected.astype(np.float32))
     assert tide_io.removesliceoffsets(theuncorrected, thelonely, theheader) is theuncorrected
+    # an offset map on another grid is refused rather than misapplied
+    themismatched = str(tmp_path / "mismatched_desc-maxtime_map.nii.gz")
+    _savevolume(themismatched, theuncorrected.astype(np.float32))
+    _savevolume(
+        str(tmp_path / "mismatched_desc-sliceoffset_map.nii.gz"),
+        np.zeros((2, 2, 2), dtype=np.float32),
+    )
+    with pytest.raises(ValueError, match="does not match the grid of"):
+        tide_io.removesliceoffsets(theuncorrected, themismatched, theheader)
 
     theretro = {}
     for thename, theroot in theroots.items():
