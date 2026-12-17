@@ -551,6 +551,9 @@ def is_int(
     arg: Union[str, int],
     minval: Optional[int] = None,
     maxval: Optional[int] = None,
+    absminval: Optional[int] = None,
+    absmaxval: Optional[int] = None,
+    allowauto: bool = True,
 ) -> Union[str, int]:
     """
     Check if argument is int or auto.
@@ -569,11 +572,20 @@ def is_int(
         The minimum allowed value for the integer. If None, no minimum check is performed.
     maxval : int, optional
         The maximum allowed value for the integer. If None, no maximum check is performed.
+    absminval : int, optional
+        The minimum allowed absolute value of the integer, so that negative values are
+        judged by their magnitude. If None, no check is performed.
+    absmaxval : int, optional
+        The maximum allowed absolute value of the integer. If None, no check is performed.
+    allowauto : bool, optional
+        Accept the string "auto" and return it unchanged. Set to False for options whose
+        value is always used as a number. Default is True.
 
     Returns
     -------
     str or int
         Returns the original argument if it is "auto", otherwise returns the converted integer.
+        No bound is applied to "auto".
 
     Raises
     ------
@@ -594,7 +606,18 @@ def is_int(
 
     >>> is_int(parser, "42", minval=50)  # raises parser.error
     SystemExit: Value 42 is smaller than 50
+
+    >>> is_int(parser, "-1", absminval=1)
+    -1
+
+    >>> is_int(parser, "0", absminval=1)  # raises parser.error
+    SystemExit: Value 0 is smaller than 1
+
+    >>> is_int(parser, "auto", allowauto=False)  # raises parser.error
+    SystemExit: Value auto is not an int
     """
+    if arg == "auto" and not allowauto:
+        parser.error("Value {0} is not an int".format(arg))
     if arg != "auto":
         try:
             arg = int(arg)
@@ -606,6 +629,10 @@ def is_int(
             parser.error("Value {0} is smaller than {1}".format(arg, minval))
         if maxval is not None and arg > maxval:
             parser.error("Value {0} is larger than {1}".format(arg, maxval))
+        if absminval is not None and abs(arg) < absminval:
+            parser.error("Value {0} is smaller than {1}".format(abs(arg), absminval))
+        if absmaxval is not None and abs(arg) > absmaxval:
+            parser.error("Value {0} is larger than {1}".format(abs(arg), absmaxval))
 
     return arg
 

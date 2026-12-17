@@ -836,6 +836,29 @@ def test_disablecontainermemfix_is_gone(local=False):
     assert "containermemfix" not in args
 
 
+def test_thread_counts_take_negative_values(local=False):
+    """
+    --mklthreads -1 (use every thread, as its help promises) and --nprocs -1 must
+    parse (audit M9), while a count of zero, and "auto", which rapidtide cannot use
+    as a count, are refused.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    for theoption in ("--mklthreads", "--nprocs"):
+        thedest = theoption.lstrip("-")
+        args, dummy = _run_parser(local=local)
+        assert args[thedest] == 1
+        for thevalue in (-1, 1, 4):
+            args, dummy = _run_parser([theoption, str(thevalue)], local=local)
+            assert args[thedest] == thevalue
+        for thebadvalue in ("0", "auto"):
+            with pytest.raises(SystemExit):
+                _run_parser([theoption, thebadvalue], local=local)
+
+
 def test_nirs_keeps_the_users_preservefiltering(local=False):
     """
     --nirs sets preservefiltering to False and despeckle_passes to 0, but must keep
@@ -895,5 +918,6 @@ if __name__ == "__main__":
     test_sigmalimit_sets_the_fitters_width_limit(local=True)
     test_padtype_reaches_rapidtides_prefilter(local=True)
     test_slicetimes_needs_nifti_input(local=True)
-    test_nirs_keeps_the_users_preservefiltering(local=True)
     test_disablecontainermemfix_is_gone(local=True)
+    test_thread_counts_take_negative_values(local=True)
+    test_nirs_keeps_the_users_preservefiltering(local=True)
