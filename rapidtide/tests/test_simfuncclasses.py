@@ -584,6 +584,23 @@ class TestSimilarityFunctionFitter:
         assert fitter.functype == "mutualinfo"
         assert fitter.peakfittype == "quad"
 
+    @pytest.mark.parametrize("thefunctype", ["correlation", "mutualinfo", "hybrid"])
+    def test_init_accepts_every_similarity_metric(self, thefunctype: str) -> None:
+        """The fitter can be built with any metric rapidtide runs with (audit M16).
+
+        Parameters
+        ----------
+        thefunctype : str
+            Function type to build the fitter with.
+        """
+        fitter = tide_simfunc.SimilarityFunctionFitter(functype=thefunctype)
+        assert fitter.functype == thefunctype
+
+    def test_init_rejects_an_unknown_functype(self) -> None:
+        """An unknown function type still stops the run."""
+        with pytest.raises(SystemExit):
+            tide_simfunc.SimilarityFunctionFitter(functype="spearman")
+
     def test_setfunctype(self):
         """Test setfunctype method."""
         fitter = tide_simfunc.SimilarityFunctionFitter()
