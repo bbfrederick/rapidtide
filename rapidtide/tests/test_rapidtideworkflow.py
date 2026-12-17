@@ -33,6 +33,7 @@ import nibabel as nb
 import numpy as np
 import pytest
 
+import rapidtide.calcnullsimfunc as tide_nullsimfunc
 import rapidtide.io as tide_io
 import rapidtide.resample as tide_resample
 import rapidtide.workflows.rapidtide_parser as rapidtide_parser
@@ -1755,3 +1756,60 @@ if __name__ == "__main__":
     if reporoot not in sys.path:
         sys.path.insert(0, reporoot)
     sys.exit(pytest.main([thisfile, "-v", "--import-mode=importlib"]))
+
+
+# ==================== the pass 1 null fit uses the run's similarity metric ====================
+
+
+@pytest.mark.parametrize(
+    "themetric, thefunctype",
+    [
+        ("correlation", "correlation"),
+        ("mutualinfo", "mutualinfo"),
+        ("hybrid", "hybrid"),
+        ("riptide", "correlation"),
+    ],
+)
+def test_the_pass_one_null_fit_uses_the_similarity_metric(
+    thetinydataset: dict, monkeypatch: pytest.MonkeyPatch, themetric: str, thefunctype: str
+) -> None:
+    """The fitter is built with the run's similarity metric (audit M16).
+
+    It used to be built as a correlation fitter and only told the metric when the first
+    delay fit started, so pass 1's null functions - mutual information ones included -
+    were fit with the correlation rules. A hybrid fitter could not be built at all.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        The tiny dataset fixture.
+    monkeypatch : pytest.MonkeyPatch
+        Wraps the null distribution calculation to record the fitter it is given.
+    themetric : str
+        The --similaritymetric value to run with.
+    thefunctype : str
+        The function type the fitter should have; riptide's null functions are
+        correlations.
+    """
+    thefunctypes = []
+    therealgetnull = tide_nullsimfunc.getNullDistributionData
+
+    def _recordinggetnull(*args, **kwargs):
+        """Record the fitter's function type, then compute the nulls as usual."""
+        thefunctypes.append(args[2].functype)
+        return therealgetnull(*args, **kwargs)
+
+    monkeypatch.setattr(tide_nullsimfunc, "getNullDistributionData", _recordinggetnull)
+    _runtiny(
+        thetinydataset,
+        f"nullfunctype_{themetric}",
+        [
+            "--similaritymetric",
+            themetric,
+            "--numnull",
+            "20",
+            "--corrmask",
+            thetinydataset["fullmask"],
+        ],
+    )
+    assert thefunctypes == [thefunctype]
