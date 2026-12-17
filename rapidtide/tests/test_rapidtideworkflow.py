@@ -897,6 +897,103 @@ def test_a_final_refinement_is_not_reported_as_a_failure(thetinydataset):
     assert os.path.exists(f"{theoutputroot}_desc-refine_mask.nii.gz")
 
 
+@pytest.fixture(scope="module")
+def thetwosideddataset(tmp_path_factory):
+    """
+    Build a small dataset whose delays straddle zero, from -1.5 s to +1.5 s along x.
+
+    Parameters
+    ----------
+    tmp_path_factory : pytest.TempPathFactory
+        Create a temporary directory for fixture files.
+
+    Returns
+    -------
+    dict
+        Paths keyed by role, the containing directory under "dir", and the true
+        delay of every voxel under "delays".
+    """
+    thedir = tmp_path_factory.mktemp("twosided")
+    thexsize, theysize, thenumslices, thetimepoints, thetr = 8, 4, 2, 120, 1.0
+    thetimes = np.arange(thetimepoints) * thetr
+    therng = np.random.RandomState(3)
+    thebase = _makelfo(thetimepoints + 40, 1.0 / thetr, seed=11)
+    thebasetimes = (np.arange(thetimepoints + 40) - 20) * thetr
+    thedelays = np.zeros((thexsize, theysize, thenumslices), dtype=np.float64)
+    thedata = np.zeros((thexsize, theysize, thenumslices, thetimepoints), dtype=np.float32)
+    for thex in range(thexsize):
+        thedelays[thex] = 3.0 * thex / (thexsize - 1) - 1.5
+        for they in range(theysize):
+            for thez in range(thenumslices):
+                thedata[thex, they, thez, :] = (
+                    100.0
+                    + 10.0
+                    * np.interp(thetimes - thedelays[thex, they, thez], thebasetimes, thebase)
+                    + therng.normal(0.0, 0.2, thetimepoints)
+                )
+    theshape = (thexsize, theysize, thenumslices)
+    return {
+        "dir": str(thedir),
+        "delays": thedelays,
+        "fmri": _savevolume(str(thedir / "twosided.nii.gz"), thedata, thetr=thetr),
+        "fullmask": _savevolume(str(thedir / "full.nii.gz"), np.ones(theshape, dtype=np.float32)),
+    }
+
+
+def test_refine_side_options_restrict_the_refine_mask(thetwosideddataset):
+    """--refineupperlag and --refinelowerlag must reach the refiner (audit M1).
+
+    They were parsed into lagmaskside and recorded in the run options, but never
+    passed on, so every run refined from a two-sided mask.  On delays that straddle
+    zero the one-sided masks must be disjoint, each on its own side, and together
+    make up the two-sided mask.
+
+    Parameters
+    ----------
+    thetwosideddataset : dict
+        Paths to the two-sided synthetic dataset and its true delays.
+    """
+    themasks = {}
+    for theside, theflag in (
+        ("both", []),
+        ("upper", ["--refineupperlag"]),
+        ("lower", ["--refinelowerlag"]),
+    ):
+        theoutputroot = os.path.join(thetwosideddataset["dir"], f"side_{theside}")
+        run_rapidtide(
+            [
+                thetwosideddataset["fmri"],
+                theoutputroot,
+                "--passes",
+                "2",
+                "--nprocs",
+                "1",
+                "--numnull",
+                "0",
+                "--nodenoise",
+                "--corrmask",
+                thetwosideddataset["fullmask"],
+                "--norefineoffset",
+                "--lagminthresh",
+                "0.5",
+                "--lagmaxthresh",
+                "3.0",
+                "--ampthresh",
+                "0.1",
+            ]
+            + theflag
+        )
+        dummy, themask, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+            f"{theoutputroot}_desc-refine_mask.nii.gz"
+        )
+        themasks[theside] = themask > 0
+    thedelays = thetwosideddataset["delays"]
+    assert np.any(themasks["upper"]) and np.any(themasks["lower"])
+    assert np.all(thedelays[themasks["upper"]] > 0.0)
+    assert np.all(thedelays[themasks["lower"]] < 0.0)
+    np.testing.assert_array_equal(themasks["both"], themasks["upper"] | themasks["lower"])
+
+
 def test_a_written_regressor_reads_back_with_the_same_alignment(thetinydataset, tmp_path):
     """Rapidtide's own regressor output must round-trip (audit H2).
 

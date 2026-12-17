@@ -1989,6 +1989,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             sharedmem=optiondict["sharedmem"],
             offsettime=optiondict["offsettime"],
             ampthresh=optiondict["ampthresh"],
+            lagmaskside=optiondict["lagmaskside"],
             lagminthresh=optiondict["lagminthresh"],
             lagmaxthresh=optiondict["lagmaxthresh"],
             sigmathresh=optiondict["sigmathresh"],
