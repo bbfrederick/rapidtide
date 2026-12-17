@@ -51,6 +51,7 @@ class RegressorRefiner:
         sharedmem: bool = False,
         offsettime: float = 0.0,
         ampthresh: float = 0.3,
+        lagmaskside: str = "both",
         lagminthresh: float = 0.25,
         lagmaxthresh: float = 3.0,
         sigmathresh: float = 1000.0,
@@ -116,6 +117,9 @@ class RegressorRefiner:
             Time offset in seconds (default is 0.0).
         ampthresh : float, optional
             Amplitude threshold for filtering (default is 0.3).
+        lagmaskside : str, optional
+            Which lags may enter the refine mask, measured from offsettime: "upper"
+            (positive only), "lower" (negative only) or "both" (default is "both").
         lagminthresh : float, optional
             Minimum lag threshold for correlation analysis (default is 0.25).
         lagmaxthresh : float, optional
@@ -261,6 +265,7 @@ class RegressorRefiner:
 
         self.offsettime = offsettime
         self.ampthresh = ampthresh
+        self.lagmaskside = lagmaskside
         self.lagminthresh = lagminthresh
         self.lagmaxthresh = lagmaxthresh
         self.sigmathresh = sigmathresh
@@ -499,6 +504,7 @@ class RegressorRefiner:
         should be included in the refinement process. These include:
 
         - ampthresh: amplitude threshold
+        - lagmaskside: which side of offsettime the lags may fall on
         - lagminthresh: minimum lag threshold
         - lagmaxthresh: maximum lag threshold
         - sigmathresh: sigma threshold
@@ -531,6 +537,7 @@ class RegressorRefiner:
             fitmask,
             offsettime=self.offsettime,
             ampthresh=self.ampthresh,
+            lagmaskside=self.lagmaskside,
             lagminthresh=self.lagminthresh,
             lagmaxthresh=self.lagmaxthresh,
             sigmathresh=self.sigmathresh,
