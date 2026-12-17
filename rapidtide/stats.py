@@ -17,14 +17,14 @@
 #
 #
 
-from typing import Optional, Tuple, Union
+from typing import Any, Optional, Tuple, Union
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pyfftw
 import scipy as sp
 from numpy.typing import ArrayLike, NDArray
-from scipy.stats import johnsonsb, kurtosis, kurtosistest, skew, skewtest
+from scipy.stats import johnsonsb, kurtosis, kurtosistest, norm, skew, skewtest
 from statsmodels.robust import mad
 
 import rapidtide.fit as tide_fit
@@ -334,7 +334,7 @@ def neglog10pfromr(
     rval : float
         Correlation value to convert
     histfit : array-like
-        Histogram fit parameters from fitjsbpdf
+        Histogram fit parameters from fitjsbpdf or fitgausspdf
     lutlen : int, optional
         Length of lookup table. Default: 3000
     initialize : bool, optional
@@ -357,6 +357,14 @@ def neglog10pfromr(
         pvals = pow(10.0, -neglogparray)
         percentile_list = (1.0 - pvals).tolist()
         rforneglogp = np.asarray(getfracvalsfromfit(histfit, percentile_list), dtype=float)
+        # an unbounded fit (the Gaussian used for mutual information) puts p = 1 at -inf,
+        # which the spline cannot take, so build the lookup from the finite points
+        finitepoints = np.isfinite(rforneglogp)
+        neglogparray = neglogparray[finitepoints]
+        pvals = pvals[finitepoints]
+        percentile_list = np.asarray(percentile_list)[finitepoints].tolist()
+        rforneglogp = rforneglogp[finitepoints]
+        lutlen = len(rforneglogp)
         minrforneglogp = rforneglogp[0]
         maxrforneglogp = rforneglogp[-1]
         if debug:
@@ -1346,16 +1354,52 @@ def getfracvals(
     return thevals
 
 
-def getfracvalsfromfit(histfit: ArrayLike, thefracs: ArrayLike) -> NDArray:
-    """Get data values at fractional positions from a Johnson SB distribution fit.
+def distfromfit(histfit: ArrayLike) -> Any:
+    """Build the distribution that a null distribution fit describes.
 
-    Uses the fitted Johnson SB distribution to calculate values corresponding
-    to specified percentiles.
+    The two fitters return different parameter lists, told apart by their length:
+    fitjsbpdf returns (a, b, loc, scale, zeroterm) for a Johnson SB distribution, and
+    fitgausspdf (used for mutual information) returns (peakheight, peakloc, peakwidth,
+    zeroterm) for a Gaussian. The zero term is not part of either distribution.
 
     Parameters
     ----------
     histfit : array-like
-        Johnson SB distribution fit parameters (a, b, loc, scale, zeroterm) from fitjsbpdf
+        Fit parameters from fitjsbpdf (5 values) or fitgausspdf (4 values).
+
+    Returns
+    -------
+    scipy.stats.rv_continuous_frozen
+        The fitted Johnson SB distribution, or a normal distribution with the Gaussian's
+        centre and width.
+
+    Raises
+    ------
+    ValueError
+        If `histfit` has neither 4 nor 5 values.
+    """
+    histfit = np.asarray(histfit, dtype=float)
+    if len(histfit) == 5:
+        return johnsonsb(histfit[0], histfit[1], histfit[2], histfit[3])
+    elif len(histfit) == 4:
+        return norm(loc=histfit[1], scale=np.fabs(histfit[2]))
+    else:
+        raise ValueError(
+            f"distfromfit: a fit has 5 values (Johnson SB) or 4 (Gaussian), not {len(histfit)}"
+        )
+
+
+def getfracvalsfromfit(histfit: ArrayLike, thefracs: ArrayLike) -> NDArray:
+    """Get data values at fractional positions from a null distribution fit.
+
+    Uses the fitted distribution, Johnson SB or Gaussian (see `distfromfit`), to
+    calculate values corresponding to specified percentiles.
+
+    Parameters
+    ----------
+    histfit : array-like
+        Fit parameters: (a, b, loc, scale, zeroterm) from fitjsbpdf, or
+        (peakheight, peakloc, peakwidth, zeroterm) from fitgausspdf.
     thefracs : array-like
         List of fractional positions/percentiles (0-1) to calculate values for
 
@@ -1364,10 +1408,7 @@ def getfracvalsfromfit(histfit: ArrayLike, thefracs: ArrayLike) -> NDArray:
     array-like
         Values corresponding to the specified percentiles from the fitted distribution
     """
-    # print('entering getfracvalsfromfit: histfit=',histfit, ' thefracs=', thefracs)
-    thedist = johnsonsb(histfit[0], histfit[1], histfit[2], histfit[3])
-    thevals = thedist.ppf(thefracs)
-    return thevals
+    return distfromfit(histfit).ppf(thefracs)
 
 
 def makemask(
