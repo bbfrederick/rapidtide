@@ -403,7 +403,7 @@ def test_cleanregressor(debug=False, local=False, displayplots=False):
             )
 
 
-def _runwithsidelobe(autodespecklethresh, local=False, debug=False):
+def _runwithsidelobe(autodespecklethresh, local=False, debug=False, functype="correlation"):
     """
     Run cleanregressor on a strongly periodic regressor, which puts a sidelobe in its
     autocorrelation at the driving period, and report the despeckle_thresh that comes back.
@@ -421,6 +421,8 @@ def _runwithsidelobe(autodespecklethresh, local=False, debug=False):
         Use the local mode of the test harness.
     debug : bool, optional
         Enable diagnostic output for the test.
+    functype : str, optional
+        Function type the fitter is built with. Default is "correlation".
 
     Returns
     -------
@@ -441,7 +443,12 @@ def _runwithsidelobe(autodespecklethresh, local=False, debug=False):
         Fs=oversampfreq, ncprefilter=theprefilter, detrendorder=1, windowfunc=windowfunc
     )
     theFitter = tide_simFuncClasses.SimilarityFunctionFitter(
-        lagmod=1000.0, lagmin=lagmin, lagmax=lagmax, enforcethresh=False, zerooutbadfit=False
+        lagmod=1000.0,
+        lagmin=lagmin,
+        lagmax=lagmax,
+        enforcethresh=False,
+        zerooutbadfit=False,
+        functype=functype,
     )
 
     rng = np.random.default_rng(seed=1234)
@@ -538,6 +545,37 @@ def test_autodespecklethresh(local=False, debug=False):
 
     assert onthresh == np.max([5.0, ontime / 2.0])
     assert offthresh == 5.0
+
+
+@pytest.mark.parametrize("thefunctype", ["correlation", "mutualinfo", "hybrid"])
+def test_the_autocorrelation_is_fit_as_a_correlation(
+    monkeypatch: pytest.MonkeyPatch, thefunctype: str
+) -> None:
+    """The regressor's autocorrelation is fit as a correlation whatever the run's metric,
+    and the fitter gets its own function type back afterwards (audit M16).
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Wraps the single fit to record the fitter it is given.
+    thefunctype : str
+        Function type the fitter is built with.
+    """
+    thefitters = []
+    therealfit = tide_cleanregressor.tide_simfuncfit.onesimfuncfit
+
+    def _recordingfit(thexcorr, thefitter, *args, **kwargs):
+        """Record the fitter's function type, then fit as usual."""
+        thefitters.append((thefitter, thefitter.functype))
+        return therealfit(thexcorr, thefitter, *args, **kwargs)
+
+    monkeypatch.setattr(tide_cleanregressor.tide_simfuncfit, "onesimfuncfit", _recordingfit)
+    thereturn = _runwithsidelobe(True, functype=thefunctype)
+
+    assert [thefunctype for thefitter, thefunctype in thefitters] == ["correlation"]
+    assert thefitters[0][0].functype == thefunctype
+    # the sidelobe found is the same whatever the metric
+    assert thereturn == _runwithsidelobe(True, functype="correlation")
 
 
 if __name__ == "__main__":
