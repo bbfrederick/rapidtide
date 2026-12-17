@@ -22,11 +22,14 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
+import rapidtide.miscmath as tide_math
+
 from rapidtide.refineRegressorFuncs import (
     _packvoxeldata,
     _procOneVoxelTimeShift,
     _unpackvoxeldata,
     alignvoxels,
+    calcdispersion,
     dorefine,
     findecho,
     makerefinemask,
@@ -1792,6 +1795,95 @@ def test_dorefine_dispersioncalc(debug=False):
             assert os.path.exists(outputname + suffix), f"missing {suffix}"
 
 
+def test_dorefine_dispersioncalc_handles_any_length(debug=False):
+    """
+    The dispersion spectra must fit whatever the series length (audit M7).
+
+    Each row of the spectra used to be allocated N // 2 points rounded down to even,
+    while polarfft returns N // 2, so any length with an odd N // 2 crashed.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("dorefine_dispersioncalc_handles_any_length")
+    for ntimepoints in (98, 99, 100, 101, 102, 259, 330):
+        signal, shiftedtcs, refinemask, weights, lagstrengths, lagtimes = _refineinputs(
+            nvoxels=12, ntimepoints=ntimepoints
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outputname = os.path.join(tmpdir, "test_refine")
+            dorefine(
+                shiftedtcs,
+                refinemask,
+                weights,
+                _mockprefilter(),
+                fmritr=1.5,
+                passnum=1,
+                lagstrengths=lagstrengths,
+                lagtimes=lagtimes,
+                refinetype="unweighted_average",
+                fmrifreq=1.0 / 1.5,
+                outputname=outputname,
+                dodispersioncalc=True,
+                dispersioncalc_lower=-4.0,
+                dispersioncalc_upper=4.0,
+                dispersioncalc_step=2.0,
+            )
+            thefreqs = np.loadtxt(outputname + "_dispersioncalcfreqs_pass1.txt")
+            themags = np.loadtxt(outputname + "_dispersioncalcspecmag_pass1.txt", ndmin=2)
+            assert len(thefreqs) == ntimepoints // 2, ntimepoints
+            assert themags.shape == (ntimepoints // 2, 4), ntimepoints
+
+
+def test_calcdispersion_bins_by_delay(debug=False):
+    """
+    Each delay bin must average its own voxels, with spectra on polarfft's frequency axis,
+    and a bin with no voxels (or no bins with any) must not stop the calculation.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("calcdispersion_bins_by_delay")
+    signal, shiftedtcs, refinemask, weights, lagstrengths, lagtimes = _refineinputs(
+        nvoxels=12, ntimepoints=102
+    )
+    # bins are centred at -4, -2, 0 and 2 s; put the two groups in the middle two
+    lagtimes = np.array([-2.0] * 6 + [0.0] * 6)
+    shiftedtcs[6:] = -shiftedtcs[6:]
+    thetcs, thefreqs, themags, thephases = calcdispersion(
+        shiftedtcs, refinemask, lagtimes, -4.0, 4.0, 2.0, 1.5
+    )
+    assert thetcs.shape == (4, 102)
+    assert themags.shape == thephases.shape == (4, 51)
+    reffreqs, refmag, refphase = tide_math.polarfft(thetcs[1], 1.0 / 1.5)
+    np.testing.assert_allclose(thefreqs, reffreqs)
+    np.testing.assert_allclose(themags[1], refmag)
+    np.testing.assert_array_equal(np.any(thetcs != 0.0, axis=1), [False, True, True, False])
+    # the second group was inverted, so its bin's average must be too
+    assert np.corrcoef(thetcs[1], thetcs[2])[0, 1] < -0.99
+
+    # voxels outside the refine mask must not contribute
+    themask = refinemask.copy()
+    themask[6:] = 0.0
+    thetcs, thefreqs, themags, thephases = calcdispersion(
+        shiftedtcs, themask, lagtimes, -4.0, 4.0, 2.0, 1.5
+    )
+    np.testing.assert_array_equal(np.any(thetcs != 0.0, axis=1), [False, True, False, False])
+
+    # no voxel in any bin: zeros everywhere, but the frequency axis is still there
+    thetcs, thefreqs, themags, thephases = calcdispersion(
+        shiftedtcs, refinemask, lagtimes + 100.0, -4.0, 4.0, 2.0, 1.5
+    )
+    assert not np.any(thetcs) and not np.any(themags)
+    np.testing.assert_allclose(thefreqs, reffreqs)
+
+
 def test_dorefine_pcacomponents_mle(debug=False):
     """
     Test a negative pcacomponents selects automatic (mle) component estimation.
@@ -2203,6 +2295,8 @@ def test_refineRegressorFuncs(debug=False):
     test_prenorm_debug_reporting(debug=debug)
     test_prenorm_does_not_mutate_weights(debug=debug)
     test_dorefine_dispersioncalc(debug=debug)
+    test_dorefine_dispersioncalc_handles_any_length(debug=debug)
+    test_calcdispersion_bins_by_delay(debug=debug)
     test_dorefine_pcacomponents_mle(debug=debug)
     test_dorefine_pcacomponents_integer(debug=debug)
     test_dorefine_pcacomponents_zero_exits(debug=debug)
