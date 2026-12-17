@@ -1668,22 +1668,25 @@ class SimilarityFunctionFitter:
 
         # refine if necessary
         if self.peakfittype != "None":
+            # the baseline (nonzero for mutual information) comes off the function values; the
+            # lag axis is left alone
             if self.peakfittype == "COM":
-                X = self.corrtimeaxis[peakstart : peakend + 1] - baseline
-                data = corrfunc[peakstart : peakend + 1]
+                X = self.corrtimeaxis[peakstart : peakend + 1]
+                data = corrfunc[peakstart : peakend + 1] - baseline
                 maxval = maxval_init
                 maxlag = np.sum(X * data) / np.sum(data)
                 maxsigma = 10.0
             elif self.peakfittype == "gauss":
                 self.gauss_fit_calls += 1
                 self.last_fit_used_robust = False
-                X_full = self.corrtimeaxis[peakstart : peakend + 1] - baseline
-                data = corrfunc[peakstart : peakend + 1]
+                X_full = self.corrtimeaxis[peakstart : peakend + 1]
+                data = corrfunc[peakstart : peakend + 1] - baseline
                 # Recenter x about local peak sample to avoid tiny nonzero lag-origin numerical traps.
                 x_center = float(X_full[np.argmax(data)])
                 X = X_full - x_center
                 p0 = np.array(
-                    [maxval_init, maxlag_init - x_center, maxsigma_init], dtype="float64"
+                    [maxval_init - baseline, maxlag_init - x_center, maxsigma_init],
+                    dtype="float64",
                 )
                 if np.abs(p0[1]) < 1.0e-6 * np.abs(binwidth):
                     p0[1] = 0.0
@@ -1782,15 +1785,15 @@ class SimilarityFunctionFitter:
                 if self.debug:
                     print("fit output array:", [maxval, maxlag, maxsigma])
             elif self.peakfittype == "gausscf":
-                X = self.corrtimeaxis[peakstart : peakend + 1] - baseline
-                data = corrfunc[peakstart : peakend + 1]
+                X = self.corrtimeaxis[peakstart : peakend + 1]
+                data = corrfunc[peakstart : peakend + 1] - baseline
                 # do a least squares fit over the top of the peak
                 try:
                     plsq, pcov = curve_fit(
                         tide_fit.gaussfunc,
                         X,
                         data,
-                        p0=[maxval_init, maxlag_init, maxsigma_init],
+                        p0=[maxval_init - baseline, maxlag_init, maxsigma_init],
                     )
                     maxval = plsq[0] + baseline
                     maxlag = np.fmod((1.0 * plsq[1]), self.lagmod)
@@ -1803,8 +1806,8 @@ class SimilarityFunctionFitter:
                 if self.debug:
                     print("fit output array:", [maxval, maxlag, maxsigma])
             elif self.peakfittype == "fastgauss":
-                X = self.corrtimeaxis[peakstart : peakend + 1] - baseline
-                data = corrfunc[peakstart : peakend + 1]
+                X = self.corrtimeaxis[peakstart : peakend + 1]
+                data = corrfunc[peakstart : peakend + 1] - baseline
                 # do a non-iterative fit over the top of the peak
                 # 6/12/2015  This is just broken.  Gives quantized maxima
                 maxlag = np.float64(1.0 * np.sum(X * data) / np.sum(data))
