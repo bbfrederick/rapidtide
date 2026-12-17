@@ -1968,13 +1968,6 @@ def _get_parser() -> Any:
         default=False,
     )
     debugging.add_argument(
-        "--disablecontainermemfix",
-        dest="containermemfix",
-        action="store_false",
-        help=("Disable container memory limit setting."),
-        default=True,
-    )
-    debugging.add_argument(
         "--alwaysmultiproc",
         dest="alwaysmultiproc",
         action="store_true",

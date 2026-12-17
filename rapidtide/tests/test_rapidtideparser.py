@@ -819,6 +819,23 @@ def test_slicetimes_needs_nifti_input(local=False):
     assert args["slicetimesareinseconds"]
 
 
+def test_disablecontainermemfix_is_gone(local=False):
+    """
+    --disablecontainermemfix was accepted but never read, so the container memory limit
+    was set regardless (audit M8). The option is removed: it must now be refused rather
+    than silently ignored, and no unused containermemfix key may remain.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    with pytest.raises(SystemExit):
+        _run_parser(["--disablecontainermemfix"], local=local)
+    args, dummy = _run_parser(local=local)
+    assert "containermemfix" not in args
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -839,3 +856,4 @@ if __name__ == "__main__":
     test_sigmalimit_sets_the_fitters_width_limit(local=True)
     test_padtype_reaches_rapidtides_prefilter(local=True)
     test_slicetimes_needs_nifti_input(local=True)
+    test_disablecontainermemfix_is_gone(local=True)
