@@ -709,6 +709,34 @@ class RegressorRefiner:
             self.refineweighting,
         )
 
+    def stopdecision(self, thepass: int, regressormse: float) -> Tuple[bool, Optional[str]]:
+        """
+        Decide whether refinement stops after this pass, and why.
+
+        Parameters
+        ----------
+        thepass : int
+            The pass that just finished, counting from 1.
+        regressormse : float
+            Mean squared difference between this pass's refined regressor and the one
+            the pass started from.
+
+        Returns
+        -------
+        tuple of (bool, str or None)
+            Whether to stop, and the reason: "maxpassesreached" or "convergence" when a
+            convergence threshold is set, "passesreached" otherwise, or None to go on.
+        """
+        if self.convergencethresh is not None:
+            if thepass >= self.maxpasses:
+                return True, "maxpassesreached"
+            if regressormse < self.convergencethresh:
+                return True, "convergence"
+            return False, None
+        if thepass >= self.passes:
+            return True, "passesreached"
+        return False, None
+
     def refine(
         self,
         theprefilter: Any,
@@ -739,7 +767,8 @@ class RegressorRefiner:
         lagtimes : Any
             The lag times used in the refinement.
         previousnormoutputdata : Any
-            The normalized output data from the previous pass.
+            The normalized regressor this pass started from (the refined regressor of the
+            previous pass, or the initial regressor in the first pass).
         corrmasksize : Any
             The size of the correlation mask.
 
@@ -752,7 +781,7 @@ class RegressorRefiner:
             - outputdict : dict
                 Dictionary of output statistics for this pass.
             - previousnormoutputdata : NDArray
-                Updated normalized output data for the next pass.
+                This pass's normalized refined regressor, for the next pass to compare with.
             - resampref_y : NDArray
                 Resampled refined regressor at oversampled frequency.
             - resampnonosref_y : NDArray
@@ -767,7 +796,8 @@ class RegressorRefiner:
         Raises
         ------
         ValueError
-            If temporal masking is requested and either sampling grid lacks a mask.
+            If no voxels were refined, or if temporal masking is requested and either
+            sampling grid lacks a mask.
 
         Notes
         -----
@@ -805,6 +835,8 @@ class RegressorRefiner:
             bipolar=self.bipolar,
             rt_floattype=self.rt_floattype,
         )
+        if voxelsprocessed_rr == 0:
+            raise ValueError(f"refinement failed - no voxels were refined in pass {thepass}")
         outputdict = {}
         outputdict["refinemasksize_pass" + str(thepass)] = voxelsprocessed_rr
         outputdict["refinemaskpct_pass" + str(thepass)] = 100.0 * voxelsprocessed_rr / corrmasksize
@@ -823,55 +855,43 @@ class RegressorRefiner:
                     ),
                 )
             )
-        if voxelsprocessed_rr > 0:
-            paddednormoutputdata = tide_math.stdnormalize(
-                theprefilter.apply(fmrifreq, self.paddedoutputdata)
-            )
-            outputdata = self.paddedoutputdata[self.padtrs : -self.padtrs]
-            normoutputdata = tide_math.stdnormalize(theprefilter.apply(fmrifreq, outputdata))
-            normunfilteredoutputdata = tide_math.stdnormalize(outputdata)
-            tide_io.writebidstsv(
-                f"{self.outputname}_desc-refinedmovingregressor_timeseries",
-                normunfilteredoutputdata,
-                fmrifreq,
-                columns=["unfiltered_pass" + str(thepass)],
-                extraheaderinfo={
-                    "Description": "The raw and filtered probe regressor produced by the refinement procedure, at the time resolution of the data"
-                },
-                append=(thepass > 1),
-            )
-            tide_io.writebidstsv(
-                f"{self.outputname}_desc-refinedmovingregressor_timeseries",
-                normoutputdata,
-                fmrifreq,
-                columns=["filtered_pass" + str(thepass)],
-                extraheaderinfo={
-                    "Description": "The raw and filtered probe regressor produced by the refinement procedure, at the time resolution of the data"
-                },
-                append=True,
-            )
+        paddednormoutputdata = tide_math.stdnormalize(
+            theprefilter.apply(fmrifreq, self.paddedoutputdata)
+        )
+        outputdata = self.paddedoutputdata[self.padtrs : -self.padtrs]
+        normoutputdata = tide_math.stdnormalize(theprefilter.apply(fmrifreq, outputdata))
+        normunfilteredoutputdata = tide_math.stdnormalize(outputdata)
+        tide_io.writebidstsv(
+            f"{self.outputname}_desc-refinedmovingregressor_timeseries",
+            normunfilteredoutputdata,
+            fmrifreq,
+            columns=["unfiltered_pass" + str(thepass)],
+            extraheaderinfo={
+                "Description": "The raw and filtered probe regressor produced by the refinement procedure, at the time resolution of the data"
+            },
+            append=(thepass > 1),
+        )
+        tide_io.writebidstsv(
+            f"{self.outputname}_desc-refinedmovingregressor_timeseries",
+            normoutputdata,
+            fmrifreq,
+            columns=["filtered_pass" + str(thepass)],
+            extraheaderinfo={
+                "Description": "The raw and filtered probe regressor produced by the refinement procedure, at the time resolution of the data"
+            },
+            append=True,
+        )
 
         # check for convergence
+        # compare with the regressor this pass started from
         regressormse = np.mean(np.square(previousnormoutputdata - normoutputdata))
         outputdict["regressormse_pass" + str(thepass).zfill(2)] = regressormse
         self.LGR.info(f"regressor difference at end of pass {thepass:d} is {regressormse:.6f}")
-        if self.convergencethresh is not None:
-            if thepass >= self.maxpasses:
-                self.LGR.info("refinement ended (maxpasses reached)")
-                stoprefining = True
-                refinestopreason = "maxpassesreached"
-            elif regressormse < self.convergencethresh:
-                self.LGR.info("refinement ended (refinement has converged")
-                stoprefining = True
-                refinestopreason = "convergence"
-            else:
-                stoprefining = False
-        elif thepass >= self.passes:
-            stoprefining = True
-            refinestopreason = "passesreached"
-        else:
-            stoprefining = False
-            refinestopreason = None
+        stoprefining, refinestopreason = self.stopdecision(thepass, regressormse)
+        if refinestopreason == "maxpassesreached":
+            self.LGR.info("refinement ended (maxpasses reached)")
+        elif refinestopreason == "convergence":
+            self.LGR.info("refinement ended (refinement has converged)")
         outputdict["refinestopreason"] = refinestopreason
 
         if self.detrendorder > 0:
@@ -918,8 +938,10 @@ class RegressorRefiner:
             thefit, R2val = tide_fit.mlregress(self.tmaskos_y, resampref_y)
             resampref_y -= thefit[0, 1] * self.tmaskos_y
 
+        # the next pass compares its regressor with this one
+        previousnormoutputdata = normoutputdata + 0.0
+
         # reinitialize genlagtc for resampling
-        previousnormoutputdata = np.zeros_like(normoutputdata)
         genlagtc = tide_resample.FastResampler(
             self.paddedinitial_fmri_x,
             paddednormoutputdata,
@@ -960,10 +982,6 @@ class RegressorRefiner:
                 },
                 append=True,
             )
-        else:
-            self.LGR.warning(f"refinement failed - terminating at end of pass {thepass}")
-            stoprefining = True
-            refinestopreason = "emptymask"
 
         return (
             voxelsprocessed_rr,
@@ -1005,7 +1023,7 @@ def refineRegressor(
     bidsbasedict: Any,
     rt_floattype: DTypeLike = np.dtype(np.float64),
     debug: bool = False,
-) -> Tuple[NDArray, NDArray, bool, str, Any]:
+) -> Tuple[NDArray, NDArray, bool, Optional[str], Any, NDArray]:
     """
     Refine the regressor by adjusting masks, aligning timecourses, and performing refinement steps.
 
@@ -1083,10 +1101,13 @@ def refineRegressor(
           Resampled non-oscillatory refined y values.
         - stoprefining : bool
           Flag indicating whether refinement should stop.
-        - refinestopreason : str
-          Reason for stopping refinement.
+        - refinestopreason : str or None
+          Reason for stopping refinement, or None if refinement goes on.
         - genlagtc : array_like
           Generated lag timecourses.
+        - previousnormoutputdata : NDArray
+          This pass's normalized refined regressor; pass it back in on the next call so
+          the convergence check compares consecutive passes.
 
     Notes
     -----
@@ -1251,4 +1272,11 @@ def refineRegressor(
             debug=debug,
         )
 
-    return resampref_y, resampnonosref_y, stoprefining, refinestopreason, genlagtc
+    return (
+        resampref_y,
+        resampnonosref_y,
+        stoprefining,
+        refinestopreason,
+        genlagtc,
+        previousnormoutputdata,
+    )

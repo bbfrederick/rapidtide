@@ -42,6 +42,7 @@ from rapidtide.workflows.rapidtide import (
     computesynctime,
     echocancel,
     getregressorstarttime,
+    makepseudodata,
     regressortimeaxis,
     setautosyncoffset,
     setpassoptions,
@@ -798,6 +799,175 @@ def test_a_fixed_delay_map_is_actually_applied(thetinydataset):
     )
 
     np.testing.assert_allclose(thelagtimes, 1.5, atol=1e-5)
+
+
+def _readrunoptions(theoutputroot: str) -> dict:
+    """Read a run's options file.
+
+    Parameters
+    ----------
+    theoutputroot : str
+        The run's output root.
+
+    Returns
+    -------
+    dict
+        The run options.
+    """
+    return tide_io.readoptionsfile(f"{theoutputroot}_desc-runoptions_info")
+
+
+def test_convergence_mode_runs_past_its_first_pass(thetinydataset):
+    """A --convergencethresh run must carry on past pass 1 and report why it stopped.
+
+    A pass that had not converged used to leave refinestopreason unset, so every
+    convergence run with more than one allowed pass died with an UnboundLocalError at
+    the end of pass 1.  An unreachable threshold makes the run use all its passes.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    """
+    theoutputroot = _runtiny(
+        thetinydataset,
+        "converge",
+        [
+            "--numnull",
+            "0",
+            "--convergencethresh",
+            "1e-12",
+            "--maxpasses",
+            "3",
+            "--corrmask",
+            thetinydataset["fullmask"],
+        ],
+    )
+
+    theoptions = _readrunoptions(theoutputroot)
+    assert theoptions["refinestopreason"] == "maxpassesreached"
+    assert theoptions["actual_passes"] == 3
+    assert {"regressormse_pass01", "regressormse_pass02", "regressormse_pass03"} <= set(theoptions)
+
+    # each pass is compared with the previous pass's refined regressor (it used to be
+    # compared with the initial one, so convergence almost never triggered)
+    dummy, dummy2, thecolumns, thedata, dummy3, dummy4, dummy5 = tide_io.readbidstsv(
+        f"{theoutputroot}_desc-refinedmovingregressor_timeseries.json"
+    )
+    therefined = {thename: thedata[i] for i, thename in enumerate(thecolumns)}
+    for thepass in [2, 3]:
+        np.testing.assert_allclose(
+            theoptions[f"regressormse_pass{thepass:02d}"],
+            np.mean(
+                np.square(
+                    therefined[f"filtered_pass{thepass - 1}"]
+                    - therefined[f"filtered_pass{thepass}"]
+                )
+            ),
+            rtol=1e-5,
+        )
+
+
+def test_a_final_refinement_is_not_reported_as_a_failure(thetinydataset):
+    """Stopping after the last pass of --dofinalrefine is normal, and keeps the refine mask.
+
+    An else attached to the wrong if used to label every stop "emptymask", log
+    "refinement failed", and so skip writing the refine mask.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    """
+    theoutputroot = _runtiny(
+        thetinydataset,
+        "finalrefine",
+        [
+            "--numnull",
+            "0",
+            "--passes",
+            "2",
+            "--dofinalrefine",
+            "--corrmask",
+            thetinydataset["fullmask"],
+        ],
+    )
+
+    theoptions = _readrunoptions(theoutputroot)
+    assert theoptions["refinestopreason"] == "passesreached"
+    assert os.path.exists(f"{theoutputroot}_desc-refine_mask.nii.gz")
+
+
+@pytest.mark.unit
+def test_makepseudodata_adds_each_voxels_mean_to_its_moving_signal():
+    """The pseudofile is the voxel mean plus the removed sLFO signal, voxel by voxel."""
+    themean = np.arange(24, dtype=np.float64).reshape((2, 3, 4)) * 10.0
+    thevalid = np.array([1, 5, 23])
+    themoving = np.arange(15, dtype=np.float64).reshape((3, 5))
+    thepseudo = makepseudodata(themean, themoving, thevalid)
+    assert thepseudo.shape == (3, 5)
+    np.testing.assert_array_equal(thepseudo, themoving + np.array([[10.0], [50.0], [230.0]]))
+
+
+@pytest.mark.parametrize("thestalemap", [False, True], ids=["freshdir", "stalemeanmap"])
+def test_makepseudofile_uses_this_runs_mean(thetinydataset, thestalemap):
+    """--makepseudofile must use this run's mean, whatever is in the output folder (audit M44).
+
+    The pseudofile used to be built by rereading desc-mean_map from disk, but that map
+    is only written later in the run.  In a fresh folder the run crashed; in a reused
+    one it silently used the previous run's mean.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    thestalemap : bool
+        Plant a wrong desc-mean_map in the output folder before the run.
+    """
+    theoutputroot = os.path.join(thetinydataset["dir"], f"pseudofile_{thestalemap}")
+    if thestalemap:
+        _savevolume(
+            f"{theoutputroot}_desc-mean_map.nii.gz",
+            np.full(thetinydataset["shape"], -1.0e4, dtype=np.float32),
+        )
+    run_rapidtide(
+        [
+            thetinydataset["fmri"],
+            theoutputroot,
+            "--passes",
+            "1",
+            "--nprocs",
+            "1",
+            "--numnull",
+            "0",
+            "--corrmask",
+            thetinydataset["fullmask"],
+            "--outputlevel",
+            "more",
+            "--makepseudofile",
+        ]
+    )
+
+    # the mean map this run wrote (after its spatial filtering) is the one the
+    # pseudofile is meant to be built on; a planted stale map must have been replaced
+    dummy, themean, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-mean_map.nii.gz"
+    )
+    dummy, thepseudo, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-pseudofile_bold.nii.gz"
+    )
+    dummy, theremoved, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-lfofilterRemoved_bold.nii.gz"
+    )
+    thefitted = np.any(theremoved != 0.0, axis=-1)
+    assert np.sum(thefitted) > 0
+    assert np.all(np.abs(themean[thefitted] - 100.0) < 5.0)
+    thebaseline = (thepseudo - theremoved)[thefitted]
+    np.testing.assert_allclose(
+        thebaseline,
+        np.repeat(themean[thefitted][:, None], thepseudo.shape[-1], axis=1),
+        rtol=1e-5,
+    )
 
 
 def test_a_written_regressor_reads_back_with_the_same_alignment(thetinydataset, tmp_path):
