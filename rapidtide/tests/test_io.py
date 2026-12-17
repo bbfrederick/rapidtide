@@ -1654,6 +1654,69 @@ def getslicetimesfromfile_json(debug=False):
         assert isbids
 
 
+def getsliceoffsets_converts_to_seconds(debug=False):
+    """
+    Slice times must come back in seconds whatever form the file gives them in (audit M6).
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("getsliceoffsets_converts_to_seconds")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        thetext = os.path.join(tmpdir, "slicetimes.txt")
+        np.savetxt(thetext, [0.0, 0.5, 0.25, 0.75])
+        thejson = os.path.join(tmpdir, "slicetimes.json")
+        with open(thejson, "w") as f:
+            json.dump({"SliceTiming": [0.0, 1.0, 0.5, 1.5]}, f)
+        theexpected = np.array([0.0, 1.0, 0.5, 1.5])
+        np.testing.assert_allclose(tide_io.getsliceoffsets(thetext, 2.0), theexpected)
+        np.testing.assert_allclose(tide_io.getsliceoffsets(thejson, 2.0), theexpected)
+        # a sidecar is always in seconds, even when told so
+        np.testing.assert_allclose(
+            tide_io.getsliceoffsets(thejson, 2.0, inseconds=True), theexpected
+        )
+        np.savetxt(thetext, theexpected)
+        np.testing.assert_allclose(
+            tide_io.getsliceoffsets(thetext, 2.0, inseconds=True), theexpected
+        )
+        # seconds read as fractions of a TR land past the end of the TR
+        with pytest.raises(ValueError, match="--slicetimesareinseconds"):
+            tide_io.getsliceoffsets(thetext, 2.0)
+
+
+def sliceoffsetmap_follows_the_slice_axis(debug=False):
+    """
+    The per-slice times must be laid along the slice axis the header records (audit M6).
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("sliceoffsetmap_follows_the_slice_axis")
+    theheader = nib.Nifti1Header()
+    assert tide_io.getsliceaxis(theheader) == 2
+    theheader.set_dim_info(slice=0)
+    assert tide_io.getsliceaxis(theheader) == 0
+    assert tide_io.getsliceaxis(object()) == 2
+
+    themap = tide_io.makesliceoffsetmap(np.array([0.0, 0.5, 1.0]), (2, 3, 4), sliceaxis=1)
+    assert themap.shape == (2, 3, 4)
+    np.testing.assert_array_equal(themap[1, :, 2], [0.0, 0.5, 1.0])
+    np.testing.assert_array_equal(np.ptp(themap, axis=(0, 2)), 0.0)
+    with pytest.raises(ValueError, match="gives 3 slice times, but the data has 4 slices"):
+        tide_io.makesliceoffsetmap(np.array([0.0, 0.5, 1.0]), (2, 3, 4))
+
+    for theending in ("maxtime", "maxtimerefined"):
+        assert tide_io.sliceoffsetmapname(
+            os.path.join("out", f"sub-01_desc-{theending}_map.nii.gz")
+        ) == os.path.join("out", "sub-01_desc-sliceoffset_map.nii.gz")
+
+
 def getslicetimesfromfile_text(debug=False):
     """
     Test getslicetimesfromfile with text file.
@@ -2746,6 +2809,8 @@ def test_io2(debug=False):
     if debug:
         print("Running getslicetimesfromfile tests")
     getslicetimesfromfile_json(debug=debug)
+    getsliceoffsets_converts_to_seconds(debug=debug)
+    sliceoffsetmap_follows_the_slice_axis(debug=debug)
     getslicetimesfromfile_text(debug=debug)
 
     # writedict / readdict

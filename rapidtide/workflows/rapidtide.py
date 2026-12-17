@@ -370,6 +370,79 @@ def setautosyncoffset(optiondict: dict[str, Any], synctime: float) -> None:
         optiondict[thekey] = synctime
 
 
+def getvalidsliceoffsets(
+    slicetimename: Optional[str],
+    tr: float,
+    inseconds: bool,
+    theheader: Any,
+    spatialshape: Tuple[int, int, int],
+    validvoxels: NDArray,
+) -> Optional[NDArray]:
+    """
+    Get each valid voxel's slice acquisition time, if slice times were given.
+
+    Parameters
+    ----------
+    slicetimename : str or None
+        The --slicetimes file, or None.
+    tr : float
+        The repetition time of the data, in seconds.
+    inseconds : bool
+        A non-json slice time file gives seconds rather than fractions of a TR.
+    theheader : Any
+        The input NIFTI header, which may record the slice axis.
+    spatialshape : tuple of int
+        The (x, y, z) shape of the data.
+    validvoxels : NDArray
+        Flat indices of the voxels being analyzed.
+
+    Returns
+    -------
+    NDArray or None
+        The slice acquisition time of each valid voxel in seconds, or None without
+        --slicetimes.
+    """
+    if slicetimename is None:
+        return None
+    thesliceaxis = tide_io.getsliceaxis(theheader)
+    theoffsetmap = tide_io.makesliceoffsetmap(
+        tide_io.getsliceoffsets(slicetimename, tr, inseconds=inseconds),
+        spatialshape,
+        sliceaxis=thesliceaxis,
+    )
+    LGR.info(
+        f"adding slice acquisition times along axis {thesliceaxis} "
+        f"({np.min(theoffsetmap):.3f} to {np.max(theoffsetmap):.3f} s) to the reported delays"
+    )
+    return np.ravel(theoffsetmap)[validvoxels]
+
+
+def toacquisitiontime(lagtimes: NDArray, sliceoffsets: Optional[NDArray]) -> NDArray:
+    """
+    Express delays measured on the data's time grid in true acquisition time.
+
+    A voxel in a slice acquired ``s`` seconds into each TR is sampled ``s`` seconds later
+    than the data's time axis says, so the delay measured against that axis is short by
+    ``s``.
+
+    Parameters
+    ----------
+    lagtimes : NDArray
+        Delays of the valid voxels, measured on the data's time grid.
+    sliceoffsets : NDArray or None
+        The slice acquisition time of each valid voxel, or None if no slice times were
+        given.
+
+    Returns
+    -------
+    NDArray
+        The delays in acquisition time (``lagtimes`` itself when ``sliceoffsets`` is None).
+    """
+    if sliceoffsets is None:
+        return lagtimes
+    return lagtimes + sliceoffsets
+
+
 def makepseudodata(meanvalue: NDArray, movingsignal: NDArray, validvoxels: NDArray) -> NDArray:
     """
     Build the simulated input data written as the pseudofile output.
@@ -958,6 +1031,14 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     LGR.debug(f"validvoxels shape = {numvalidspatiallocs}")
     theinputdata.setvalidvoxels(validvoxels)
     fmri_data_valid = theinputdata.validdata() + 0.0
+    sliceoffsets = getvalidsliceoffsets(
+        optiondict["slicetimes"],
+        fmritr,
+        optiondict["slicetimesareinseconds"],
+        theinputdata.nim_hdr,
+        (xsize, ysize, numslices),
+        validvoxels,
+    )
     LGR.verbose(
         f"original size = {np.shape(fmri_data)}, trimmed size = {np.shape(fmri_data_valid)}"
     )
@@ -2716,7 +2797,13 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             theheader = theinputdata.copyheader(numtimepoints=1)
             bidspasssuffix = f"_intermediatedata-pass{thepass}"
             maplist = [
-                (lagtimes, "maxtimecoarse", "map", "second", "Lag time in seconds"),
+                (
+                    toacquisitiontime(lagtimes, sliceoffsets),
+                    "maxtimecoarse",
+                    "map",
+                    "second",
+                    "Lag time in seconds",
+                ),
                 (lagstrengths, "maxcorrcoarse", "map", None, "Maximum correlation strength"),
             ]
             tide_io.savemaplist(
@@ -2832,7 +2919,13 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                 theheader = theinputdata.copyheader(numtimepoints=1)
                 bidspasssuffix = f"_intermediatedata-pass{thepass}"
                 maplist = [
-                    (lagtimes, "maxtimerefined", "map", "second", "Lag time in seconds"),
+                    (
+                        toacquisitiontime(lagtimes, sliceoffsets),
+                        "maxtimerefined",
+                        "map",
+                        "second",
+                        "Lag time in seconds",
+                    ),
                     (lagstrengths, "maxcorrrefined", "map", None, "Maximum correlation strength"),
                 ]
                 tide_io.savemaplist(
@@ -2849,14 +2942,22 @@ def rapidtide_main(argparsingfunc: Any) -> None:
 
         # Step 2c - make a rank order map
         timepercentile = (
-            100.0 * (rankdata(lagtimes, method="dense") - 1) / (numvalidspatiallocs - 1)
+            100.0
+            * (rankdata(toacquisitiontime(lagtimes, sliceoffsets), method="dense") - 1)
+            / (numvalidspatiallocs - 1)
         )
 
         if optiondict["saveintermediatemaps"]:
             theheader = theinputdata.copyheader(numtimepoints=1)
             bidspasssuffix = f"_intermediatedata-pass{thepass}"
             maplist = [
-                (lagtimes, "maxtime", "map", "second", "Lag time in seconds"),
+                (
+                    toacquisitiontime(lagtimes, sliceoffsets),
+                    "maxtime",
+                    "map",
+                    "second",
+                    "Lag time in seconds",
+                ),
                 (
                     timepercentile,
                     "timepercentile",
@@ -3590,6 +3691,12 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     #  sLFO filtering end
     ####################################################
 
+    # From here on the delays are only reported, so express them in acquisition time
+    if sliceoffsets is not None:
+        lagtimes = toacquisitiontime(lagtimes, sliceoffsets)
+        if optiondict["refinedelay"]:
+            lagtimesrefined = toacquisitiontime(lagtimesrefined, sliceoffsets)
+
     # Post refinement step 2 - make and save interesting histograms
     TimingLGR.info("Start saving histograms")
     namesuffix = "_desc-maxtime_hist"
@@ -3742,6 +3849,16 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         (fitmask, "corrfit", "mask", None, "Voxels where correlation value was fit"),
         (failreason, "corrfitfailreason", "info", None, "Result codes for correlation fit"),
     ]
+    if sliceoffsets is not None:
+        savelist += [
+            (
+                sliceoffsets,
+                "sliceoffset",
+                "map",
+                "second",
+                "Slice acquisition time added to the delays in the maxtime maps",
+            )
+        ]
     MTT = np.square(lagsigma) - 0.5 * (optiondict["acwidth"] * optiondict["acwidth"])
     MTT = np.where(MTT > 0.0, MTT, 0.0)
     MTT = np.sqrt(MTT)

@@ -266,6 +266,8 @@ def retrolagtcs(args: Any) -> None:
     ) = tide_io.readfromnifti(args.lagtimesfile)
     if not tide_io.checkspacematch(fmri_header, lagtimes_header):
         raise ValueError("lagtimes dimensions do not match fmri dimensions")
+    # these delays rebuild regressors against the data, so they must be on its time grid
+    lagtimes = tide_io.removesliceoffsets(lagtimes, args.lagtimesfile, lagtimes_header)
     if args.debug:
         print(f"{lagtimes.shape=}")
     lagtimes_spacebytime = lagtimes.reshape((numspatiallocs))

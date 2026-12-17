@@ -305,7 +305,10 @@ fMRI acquisition, but you care about physiology, so best to avoid that.  Unfortu
 does NOT have slice time correction applied, and unless you want to rerun the entire processing chain to add it in,
 you just have to deal with it.  Fortunately the TR is quite short, so the stripes are subtle.  The geometric
 distortion correction and alignment steps done in the HCP distort the stripes, but you can certainly see them.  If you
-average enough subjects though, they get washed out.
+average enough subjects though, they get washed out.  If your data is in its native acquisition space and has
+not been slice time corrected, you can instead give rapidtide the slice timing with ``--slicetimes FILE`` (a BIDS
+sidecar, or a text file of times in fractions of a TR), and it will add each voxel's slice acquisition time to the
+delays it reports.
 
 **Spatial filtering** - I generally do NOT apply any spatial filtering
 during preprocessing for a variety of reasons.
