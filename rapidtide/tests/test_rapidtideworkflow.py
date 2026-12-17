@@ -1067,6 +1067,39 @@ def test_refine_side_options_restrict_the_refine_mask(thetwosideddataset):
     np.testing.assert_array_equal(themasks["both"], themasks["upper"] | themasks["lower"])
 
 
+def test_sigmalimit_rejects_wider_fits(thetinydataset):
+    """--sigmalimit must reach the fitter and fail fits wider than it (audit M2).
+
+    The limit is set at the median width of an unlimited run, so roughly half the
+    voxels that fit there must fail here, and every voxel that still fits must be
+    within the limit.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    """
+    theextra = ["--numnull", "0", "--corrmask", thetinydataset["fullmask"]]
+    theroots = {}
+    thewidths = {}
+    themasks = {}
+    for thename, thelimit in (("nolimit", []), ("limited", None)):
+        if thelimit is None:
+            thelimit = ["--sigmalimit", f"{thelimitvalue:.4f}"]
+        theroots[thename] = _runtiny(thetinydataset, f"sigmalimit_{thename}", theextra + thelimit)
+        dummy, thewidths[thename], dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+            f"{theroots[thename]}_desc-maxwidth_map.nii.gz"
+        )
+        dummy, themask, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+            f"{theroots[thename]}_desc-corrfit_mask.nii.gz"
+        )
+        themasks[thename] = themask > 0
+        if thename == "nolimit":
+            thelimitvalue = float(np.median(thewidths["nolimit"][themasks["nolimit"]]))
+    assert np.sum(themasks["limited"]) < np.sum(themasks["nolimit"])
+    assert np.all(thewidths["limited"][themasks["limited"]] <= thelimitvalue + 1e-4)
+
+
 def test_a_written_regressor_reads_back_with_the_same_alignment(thetinydataset, tmp_path):
     """Rapidtide's own regressor output must round-trip (audit H2).
 

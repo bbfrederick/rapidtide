@@ -755,6 +755,23 @@ def test_resolvedelays_rejects_text_and_cifti_input(local=False):
     assert args["resolvedelays"]
 
 
+def test_sigmalimit_sets_the_fitters_width_limit(local=False):
+    """
+    --sigmalimit must become the fitter's absmaxsigma (audit M2).  It used to be
+    stored as widthmax and never read, while the fitter got a hardcoded 10000 s.
+
+    Parameters
+    ----------
+    local : bool, optional
+        Use the local mode of the test harness.
+    """
+    args, dummy = _run_parser(local=local)
+    assert args["absmaxsigma"] == rp.DEFAULT_SIGMAMAX
+    args, dummy = _run_parser(["--sigmalimit", "4.0"], local=local)
+    assert args["widthmax"] == 4.0
+    assert args["absmaxsigma"] == 4.0
+
+
 def test_padtype_reaches_rapidtides_prefilter(local=False):
     """
     rapidtide's --padtype must set the padding of the prefilter it returns (audit M3).
@@ -788,4 +805,5 @@ if __name__ == "__main__":
     test_zeropadding_sets_the_correlation_padding(local=True)
     test_savelags_survives_every_output_level(local=True)
     test_resolvedelays_rejects_text_and_cifti_input(local=True)
+    test_sigmalimit_sets_the_fitters_width_limit(local=True)
     test_padtype_reaches_rapidtides_prefilter(local=True)
