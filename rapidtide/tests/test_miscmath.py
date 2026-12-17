@@ -61,6 +61,14 @@ def polarfft_test(debug=False):
     freqs2, magspec2, phspec2 = tide_math.polarfft(vec_odd, samplerate=10.0)
     assert len(freqs2) == len(magspec2) == len(phspec2)
 
+    # one frequency per spectral point, spaced samplerate / (even length), at any length;
+    # a float arange used to add a spurious extra frequency for lengths like 98 (audit M7)
+    for thelen in (98, 99, 100, 101, 102, 259, 330):
+        freqs3, magspec3, phspec3 = tide_math.polarfft(np.random.randn(thelen), 2.0)
+        theeven = thelen - thelen % 2
+        assert len(freqs3) == len(magspec3) == theeven // 2, thelen
+        np.testing.assert_allclose(freqs3, np.arange(theeven // 2) * 2.0 / theeven)
+
 
 def cepstrum_tests(debug=False):
     """

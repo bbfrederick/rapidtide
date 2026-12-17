@@ -1100,6 +1100,39 @@ def test_sigmalimit_rejects_wider_fits(thetinydataset):
     assert np.all(thewidths["limited"][themasks["limited"]] <= thelimitvalue + 1e-4)
 
 
+@pytest.mark.parametrize("thedispersioncalc", [False, True], ids=["default", "dispersioncalc"])
+def test_dispersioncalc_reaches_the_refiner(thetinydataset, thedispersioncalc):
+    """--dispersioncalc must make refinement write its dispersion files (audit M7).
+
+    It used to be parsed and never passed to the regressor refiner, so nothing was
+    written.  The delay bins span the search range, one spectrum per bin.
+    """
+    theroot = _runtiny(
+        thetinydataset,
+        f"dispersioncalc_{thedispersioncalc}",
+        ["--numnull", "0", "--corrmask", thetinydataset["fullmask"], "--passes", "2"]
+        + (["--dispersioncalc"] if thedispersioncalc else []),
+    )
+    thefiles = [
+        f"{theroot}_dispersioncalc{thename}_pass1.txt"
+        for thename in ("vecs", "specmag", "specphase", "freqs")
+    ]
+    thewritten = [os.path.isfile(thefile) for thefile in thefiles]
+    assert all(thewritten) if thedispersioncalc else not any(thewritten)
+    if thedispersioncalc:
+        therunoptions = _readrunoptions(theroot)
+        thenumbins = len(
+            np.arange(
+                therunoptions["dispersioncalc_lower"],
+                therunoptions["dispersioncalc_upper"],
+                therunoptions["dispersioncalc_step"],
+            )
+        )
+        thefreqs = np.loadtxt(thefiles[3])
+        themags = np.loadtxt(thefiles[1], ndmin=2)
+        assert themags.shape == (len(thefreqs), thenumbins)
+
+
 def test_a_written_regressor_reads_back_with_the_same_alignment(thetinydataset, tmp_path):
     """Rapidtide's own regressor output must round-trip (audit H2).
 

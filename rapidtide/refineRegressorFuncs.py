@@ -19,7 +19,7 @@
 import gc
 import logging
 import sys
-from typing import Any
+from typing import Any, Tuple
 
 import numpy as np
 import statsmodels as sm
@@ -674,6 +674,76 @@ def prenorm(
     shiftedtcs *= (normfac * thisweight)[:, None]
 
 
+def calcdispersion(
+    shiftedtcs: NDArray,
+    refinemask: NDArray,
+    lagtimes: NDArray,
+    lower: float,
+    upper: float,
+    step: float,
+    fmritr: float,
+    detrendorder: int = 1,
+    windowfunc: str = "hamming",
+    rt_floattype: np.dtype = np.float64,
+) -> Tuple[NDArray, NDArray, NDArray, NDArray]:
+    """
+    Average the aligned regressors in bins of delay, and get each bin's spectrum.
+
+    Parameters
+    ----------
+    shiftedtcs : NDArray
+        Time-aligned voxel timecourses, voxels by timepoints.
+    refinemask : NDArray
+        Nonzero for the voxels to use.
+    lagtimes : NDArray
+        The delay of each voxel, in seconds.
+    lower : float
+        Centre of the first delay bin, in seconds.
+    upper : float
+        The bin centres run up to, but not including, this delay.
+    step : float
+        Width and spacing of the delay bins, in seconds.
+    fmritr : float
+        Sample interval of the timecourses, in seconds.
+    detrendorder : int, optional
+        Detrending order applied before normalizing each bin's average.  Default is 1.
+    windowfunc : str, optional
+        Window applied before normalizing each bin's average.  Default is "hamming".
+    rt_floattype : np.dtype, optional
+        Floating point type of the outputs.  Default is np.float64.
+
+    Returns
+    -------
+    tuple of NDArray
+        The normalized average timecourse of each bin (bins by timepoints), the
+        frequency of each spectral point, and each bin's magnitude and phase spectra
+        (bins by frequencies).  Bins with no voxels are left as zeros.
+    """
+    laglist = np.arange(lower, upper, step)
+    numtimepoints = np.shape(shiftedtcs)[1]
+    # polarfft drops the last point of an odd-length series, and keeps the lower half
+    fftlen = numtimepoints // 2
+    freqs = np.arange(fftlen) / (2 * fftlen * fmritr)
+    binnedtcs = np.zeros((len(laglist), numtimepoints), dtype=rt_floattype)
+    specmag = np.zeros((len(laglist), fftlen), dtype=rt_floattype)
+    specphase = np.zeros((len(laglist), fftlen), dtype=rt_floattype)
+    for lagnum, thelag in enumerate(laglist):
+        binlower = thelag - step / 2.0
+        binupper = thelag + step / 2.0
+        inlagrange = np.where((refinemask > 0) & (binlower < lagtimes) & (lagtimes < binupper))[0]
+        LGR.info(f"\tsumming {len(inlagrange)} regressors with lags from {binlower} to {binupper}")
+        if len(inlagrange) > 0:
+            binnedtcs[lagnum, :] = tide_math.corrnormalize(
+                np.mean(shiftedtcs[inlagrange], axis=0),
+                detrendorder=detrendorder,
+                windowfunc=windowfunc,
+            )
+            dummy, specmag[lagnum, :], specphase[lagnum, :] = tide_math.polarfft(
+                binnedtcs[lagnum, :], 1.0 / fmritr
+            )
+    return binnedtcs, freqs, specmag, specphase
+
+
 def dorefine(
     shiftedtcs: NDArray,
     refinemask: NDArray,
@@ -808,56 +878,25 @@ def dorefine(
         averagediscard = np.sum(discardvoxels, axis=0) / volumetotal
     if dodispersioncalc:
         LGR.info("splitting regressors by time lag for phase delay estimation")
-        laglist = np.arange(
+        dispersioncalcout, freqs, dispersioncalcspecmag, dispersioncalcspecphase = calcdispersion(
+            shiftedtcs,
+            refinemask,
+            lagtimes,
             dispersioncalc_lower,
             dispersioncalc_upper,
             dispersioncalc_step,
+            fmritr,
+            detrendorder=detrendorder,
+            windowfunc=windowfunc,
+            rt_floattype=rt_floattype,
         )
-        dispersioncalcout = np.zeros((np.shape(laglist)[0], inputshape[1]), dtype=rt_floattype)
-        fftlen = int(inputshape[1] // 2)
-        fftlen -= fftlen % 2
-        dispersioncalcspecmag = np.zeros((np.shape(laglist)[0], fftlen), dtype=rt_floattype)
-        dispersioncalcspecphase = np.zeros((np.shape(laglist)[0], fftlen), dtype=rt_floattype)
-        ###### BBF dispersioncalc fails when the number of timepoints is odd (or even - not sure).  Works the other way.
-        for lagnum in range(0, np.shape(laglist)[0]):
-            lower = laglist[lagnum] - dispersioncalc_step / 2.0
-            upper = laglist[lagnum] + dispersioncalc_step / 2.0
-            inlagrange = np.where(
-                refinemask
-                * np.where(lower < lagtimes, np.int16(1), np.int16(0))
-                * np.where(lagtimes < upper, np.int16(1), np.int16(0))
-            )[0]
-            LGR.info(
-                f"\tsumming {np.shape(inlagrange)[0]} regressors with lags from {lower} to {upper}"
-            )
-            if np.shape(inlagrange)[0] > 0:
-                dispersioncalcout[lagnum, :] = tide_math.corrnormalize(
-                    np.mean(shiftedtcs[inlagrange], axis=0),
-                    detrendorder=detrendorder,
-                    windowfunc=windowfunc,
-                )
-                (
-                    freqs,
-                    dispersioncalcspecmag[lagnum, :],
-                    dispersioncalcspecphase[lagnum, :],
-                ) = tide_math.polarfft(dispersioncalcout[lagnum, :], 1.0 / fmritr)
-            inlagrange = None
-        tide_io.writenpvecs(
-            dispersioncalcout,
-            outputname + "_dispersioncalcvecs_pass" + str(passnum) + ".txt",
-        )
-        tide_io.writenpvecs(
-            dispersioncalcspecmag,
-            outputname + "_dispersioncalcspecmag_pass" + str(passnum) + ".txt",
-        )
-        tide_io.writenpvecs(
-            dispersioncalcspecphase,
-            outputname + "_dispersioncalcspecphase_pass" + str(passnum) + ".txt",
-        )
-        tide_io.writenpvecs(
-            freqs,
-            outputname + "_dispersioncalcfreqs_pass" + str(passnum) + ".txt",
-        )
+        for thedata, thename in (
+            (dispersioncalcout, "vecs"),
+            (dispersioncalcspecmag, "specmag"),
+            (dispersioncalcspecphase, "specphase"),
+            (freqs, "freqs"),
+        ):
+            tide_io.writenpvecs(thedata, f"{outputname}_dispersioncalc{thename}_pass{passnum}.txt")
 
     if pcacomponents < 0.0:
         pcacomponents = "mle"
