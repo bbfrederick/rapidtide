@@ -209,9 +209,6 @@ Key points:
 
 ## Known Gotchas
 
-- **`postprocessfilteropts` attribute mismatch**: The parser uses `dest="ncfiltpadtype"` but
-  `postprocessfilteropts` reads `args.prefilterpadtype`. The `try/except` fallback hides this — it
-  silently uses the default rather than the user-specified value.
 - **`candidatetests/`**: These tests are not run in CI and may be incomplete or broken. Do not
   rely on them passing.
 

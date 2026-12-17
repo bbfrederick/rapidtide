@@ -148,7 +148,7 @@ def _make_default_args(tmpdir, signal1=None, signal2=None, **overrides):
         filtertype="trapezoidal",
         filtorder=6,
         padseconds=30.0,
-        ncfiltpadtype="reflect",
+        prefilterpadtype="reflect",
         # Preprocessing
         detrendorder=1,
         trimdata=False,

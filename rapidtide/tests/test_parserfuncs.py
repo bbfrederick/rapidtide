@@ -346,16 +346,13 @@ def postprocessfilteropts_tests(debug=False):
     assert thebareargs.padseconds == pf.DEFAULT_PAD_SECONDS
 
 
-def postprocessfilteropts_padtype_is_not_wired_up(debug=False):
+def postprocessfilteropts_uses_the_requested_padtype(debug=False):
     """
-    --padtype is silently ignored.
+    --padtype must reach the filter (audit M3).
 
-    The parser stores the choice in args.ncfiltpadtype, but postprocessfilteropts
-    reads args.prefilterpadtype.  That attribute does not exist, so the try/except
-    swallows the AttributeError and substitutes the default - the user's choice never
-    reaches the filter.  This is recorded as a known gotcha in the project's
-    CLAUDE.md; the test pins the CURRENT behaviour so that fixing it is a deliberate,
-    visible change rather than a silent one.
+    The parser used to store the choice as args.ncfiltpadtype while
+    postprocessfilteropts read args.prefilterpadtype, so a try/except swallowed the
+    AttributeError and every filter silently used the default padding.
 
     Parameters
     ----------
@@ -363,22 +360,22 @@ def postprocessfilteropts_padtype_is_not_wired_up(debug=False):
         Enable diagnostic output for the test.
     """
     if debug:
-        print("postprocessfilteropts_padtype_is_not_wired_up")
+        print("postprocessfilteropts_uses_the_requested_padtype")
 
     theparser = argparse.ArgumentParser()
     pf.addfilteropts(theparser, filtertarget="timecourses", details=True)
-    theargs = theparser.parse_args(["--filterband", "lfo", "--padtype", "zero"])
 
-    # the parser did record the request, under a different name
-    assert theargs.ncfiltpadtype == "zero"
-    assert not hasattr(theargs, "prefilterpadtype")
-
+    theargs = theparser.parse_args(["--filterband", "lfo"])
     theargs, thefilter = pf.postprocessfilteropts(theargs)
-
-    # ... and it is then discarded in favour of the default
     assert theargs.prefilterpadtype == pf.DEFAULT_PREFILTERPADTYPE
     assert thefilter.padtype == pf.DEFAULT_PREFILTERPADTYPE
-    assert thefilter.padtype != "zero", "if this now passes, --padtype has been wired up"
+
+    for thepadtype in ("zero", "cyclic", "constant"):
+        assert thepadtype != pf.DEFAULT_PREFILTERPADTYPE
+        theargs = theparser.parse_args(["--filterband", "lfo", "--padtype", thepadtype])
+        theargs, thefilter = pf.postprocessfilteropts(theargs)
+        assert theargs.prefilterpadtype == thepadtype
+        assert thefilter.padtype == thepadtype
 
 
 def postprocesssearchrangeopts_tests(debug=False):
@@ -522,7 +519,7 @@ def test_parserfuncvalidators(debug=False, local=False):
     parserange_tests(debug=debug)
     detailedversion_tests(debug=debug)
     postprocessfilteropts_tests(debug=debug)
-    postprocessfilteropts_padtype_is_not_wired_up(debug=debug)
+    postprocessfilteropts_uses_the_requested_padtype(debug=debug)
     postprocesssearchrangeopts_tests(debug=debug)
     postprocesssamplerateopts_tests(debug=debug)
     postprocesstagopts_tests(debug=debug)

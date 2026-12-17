@@ -772,6 +772,22 @@ def test_sigmalimit_sets_the_fitters_width_limit(local=False):
     assert args["absmaxsigma"] == 4.0
 
 
+def test_padtype_reaches_rapidtides_prefilter(local=False):
+    """
+    rapidtide's --padtype must set the padding of the prefilter it returns (audit M3).
+
+    Parameters
+    ----------
+    local : bool, optional
+        Use the local mode of the test harness.
+    """
+    args, theprefilter = _run_parser(local=local)
+    assert theprefilter.padtype == "reflect"
+    args, theprefilter = _run_parser(["--padtype", "zero"], local=local)
+    assert args["prefilterpadtype"] == "zero"
+    assert theprefilter.padtype == "zero"
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -790,3 +806,4 @@ if __name__ == "__main__":
     test_savelags_survives_every_output_level(local=True)
     test_resolvedelays_rejects_text_and_cifti_input(local=True)
     test_sigmalimit_sets_the_fitters_width_limit(local=True)
+    test_padtype_reaches_rapidtides_prefilter(local=True)
