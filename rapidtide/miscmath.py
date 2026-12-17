@@ -128,8 +128,8 @@ def polarfft(invec: NDArray, samplerate: float) -> Tuple[NDArray, NDArray, NDArr
     spec = fft.fft(tide_filt.hamming(np.shape(thevec)[0]) * thevec)[0 : np.shape(thevec)[0] // 2]
     magspec = abs(spec)
     phspec = phase(spec)
-    maxfreq = samplerate / 2.0
-    freqs = np.arange(0.0, maxfreq, maxfreq / (np.shape(spec)[0]))
+    # one frequency per bin; a float arange from 0 to maxfreq can overshoot by a point
+    freqs = np.arange(np.shape(spec)[0]) * samplerate / np.shape(thevec)[0]
     return freqs, magspec, phspec
 
 
