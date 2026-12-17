@@ -128,6 +128,79 @@ def is_int_tests(debug=False):
         pf.is_int(theparser, "11", maxval=10)
 
 
+def is_int_absbounds_tests(debug=False):
+    """
+    Is_int's absminval and absmaxval bound the magnitude, so negative values are
+    judged by their size (audit M9: --mklthreads -1 must pass a minimum of 1), and
+    allowauto=False refuses "auto" for options that are always used as a number.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("is_int_absbounds_tests")
+    theparser = _makeparser()
+
+    # absminval accepts either sign at or above the bound, and rejects the gap around zero
+    for thegoodvalue in (1, -1, 5, -5):
+        assert pf.is_int(theparser, str(thegoodvalue), absminval=1) == thegoodvalue
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "0", absminval=1)
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "2", absminval=3)
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "-2", absminval=3)
+
+    # absmaxval is inclusive and symmetric
+    for thegoodvalue in (4, -4, 0):
+        assert pf.is_int(theparser, str(thegoodvalue), absmaxval=4) == thegoodvalue
+    for thebadvalue in ("5", "-5"):
+        with pytest.raises(SystemExit):
+            pf.is_int(theparser, thebadvalue, absmaxval=4)
+
+    # both together leave two bands, one on each side of zero
+    for thevalue, isgood in ((-5, False), (-3, True), (-1, False), (0, False), (2, True)):
+        if isgood:
+            assert pf.is_int(theparser, str(thevalue), absminval=2, absmaxval=4) == thevalue
+        else:
+            with pytest.raises(SystemExit):
+                pf.is_int(theparser, str(thevalue), absminval=2, absmaxval=4)
+
+    # the signed bounds still apply alongside the magnitude bounds
+    assert pf.is_int(theparser, "-2", minval=-2, absminval=1) == -2
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "-3", minval=-2, absminval=1)
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "3", maxval=2, absminval=1)
+
+    # "auto" is not a number, so no bound applies to it
+    assert pf.is_int(theparser, "auto", absminval=1, absmaxval=4) == "auto"
+
+    # unless "auto" is turned off, for options always used as a number
+    assert pf.is_int(theparser, "auto", allowauto=True) == "auto"
+    assert pf.is_int(theparser, "-1", absminval=1, allowauto=False) == -1
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "auto", allowauto=False)
+    with pytest.raises(SystemExit):
+        pf.is_int(theparser, "auto", absminval=1, allowauto=False)
+    with patch.object(theparser, "error", side_effect=ValueError) as theerror:
+        with pytest.raises(ValueError):
+            pf.is_int(theparser, "auto", allowauto=False)
+        theerror.assert_called_once_with("Value auto is not an int")
+
+    # the messages report the magnitude that broke the bound
+    with patch.object(theparser, "error", side_effect=ValueError) as theerror:
+        with pytest.raises(ValueError):
+            pf.is_int(theparser, "0", absminval=1)
+        theerror.assert_called_once_with("Value 0 is smaller than 1")
+    with patch.object(theparser, "error", side_effect=ValueError) as theerror:
+        with pytest.raises(ValueError):
+            pf.is_int(theparser, "-5", absmaxval=4)
+        theerror.assert_called_once_with("Value 5 is larger than 4")
+
+
 def is_float_tests(debug=False):
     """
     Is_float mirrors is_int: numbers through, "auto" through, anything else
@@ -512,6 +585,7 @@ def test_parserfuncvalidators(debug=False, local=False):
         Use the local mode of the test harness.
     """
     is_int_tests(debug=debug)
+    is_int_absbounds_tests(debug=debug)
     is_float_tests(debug=debug)
     is_range_tests(debug=debug)
     is_valid_tag_tests(debug=debug)
