@@ -22,6 +22,7 @@ import tempfile
 
 import nibabel as nb
 import numpy as np
+import pytest
 
 import rapidtide.io as tide_io
 import rapidtide.workflows.resolvedelays as uw
@@ -1168,6 +1169,36 @@ def test_get_parser_defaults_match_the_module_constants(debug=False):
     assert theargs.lagoversamp == 1
 
 
+def test_resolvefromsimfunc_rejects_a_native_space_that_is_not_3d(debug=False):
+    """
+    Text input reports its native space as a bare integer and CIFTI as a 5D shape.
+    Neither has a voxel grid to resolve over, so both must be refused with a clear
+    ValueError rather than crash deep inside the region grow.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    theshape = (8, 8, 6)
+    thecorrflat, thelagaxis, dummy, dummy2 = _makeflatcase(shape=theshape)
+    thenumvoxels = int(np.prod(theshape))
+    for thebadshape in (thenumvoxels, (1, 1, 1, 1, thenumvoxels)):
+        if debug:
+            print(f"trying native space shape {thebadshape!r}")
+        with pytest.raises(ValueError, match="3D native space"):
+            uw.resolvefromsimfunc(
+                thecorrflat,
+                thelagaxis,
+                np.arange(thenumvoxels),
+                thebadshape,
+                np.ones(thenumvoxels, dtype=np.uint16),
+                np.zeros(thenumvoxels, dtype=np.float64),
+                (2.0, 2.0, 2.0),
+                showprogressbar=False,
+            )
+
+
 def test_resolvedelays(debug=False):
     """
     Verify resolvedelays.
@@ -1195,6 +1226,7 @@ def test_resolvedelays(debug=False):
     test_resolvefromsimfunc_leaves_unfit_voxels_untouched(debug=debug)
     test_resolvefromsimfunc_keeps_unfit_voxels_out_of_the_region_grow(debug=debug)
     test_resolvefromsimfunc_counts_only_changes_above_the_threshold(debug=debug)
+    test_resolvefromsimfunc_rejects_a_native_space_that_is_not_3d(debug=debug)
     test_resolvedelays_commandline_repairs_a_wrapped_map(debug=debug)
     test_resolvedelays_derives_the_root_and_falls_back_to_a_ptp_mask(debug=debug)
     test_resolvedelays_strips_the_extension_when_the_name_is_unconventional(debug=debug)

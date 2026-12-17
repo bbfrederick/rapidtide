@@ -710,7 +710,7 @@ def resolvefromsimfunc(
     validvoxels : array-like
         Indices of the valid voxels within the flattened native space.
     nativespaceshape : tuple
-        The 3D shape of the volume.
+        The 3D shape of the volume.  Anything else raises ValueError.
     fitmask : NDArray
         Fit success mask, indexed like lagtimes.
     lagtimes : NDArray
@@ -730,8 +730,19 @@ def resolvefromsimfunc(
         The unwrapped delay estimates, indexed like lagtimes.
     numchanged : int
         How many voxels were reassigned by more than half a second.
+
+    Raises
+    ------
+    ValueError
+        If nativespaceshape is not a 3D shape (text and CIFTI inputs have no voxel
+        grid to resolve over).
     """
-    nativespaceshape = tuple(int(thedim) for thedim in nativespaceshape)
+    thedims = np.atleast_1d(nativespaceshape)
+    if thedims.shape != (3,):
+        raise ValueError(
+            f"delay resolution needs a 3D native space, got shape {nativespaceshape!r}"
+        )
+    nativespaceshape = tuple(int(thedim) for thedim in thedims)
     numspatiallocs = int(np.prod(nativespaceshape))
 
     thecandidatelags, thecandidateamps = findcandidatepeaks(corrout, lagaxis, maxcandidates)
