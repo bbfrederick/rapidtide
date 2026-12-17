@@ -887,6 +887,28 @@ class Correlator(SimilarityFunctionator):
             return self.thesimfunc, self.timeaxis, self.theglobalmax
 
 
+def fitterfunctype(similaritymetric: str) -> str:
+    """Return the function type a SimilarityFunctionFitter needs for a similarity metric.
+
+    Mutual information and hybrid runs fit their own kind of function. Everything else,
+    riptide included, computes its similarity functions (and its null functions) by
+    correlation, so its fitter fits correlations.
+
+    Parameters
+    ----------
+    similaritymetric : str
+        The --similaritymetric value: "correlation", "mutualinfo", "hybrid" or "riptide".
+
+    Returns
+    -------
+    str
+        "mutualinfo", "hybrid" or "correlation".
+    """
+    if similaritymetric in ("mutualinfo", "hybrid"):
+        return similaritymetric
+    return "correlation"
+
+
 class SimilarityFunctionFitter:
     corrtimeaxis = None
     FML_NOERROR = np.uint32(0x0000)

@@ -596,6 +596,33 @@ class TestSimilarityFunctionFitter:
         fitter = tide_simfunc.SimilarityFunctionFitter(functype=thefunctype)
         assert fitter.functype == thefunctype
 
+    @pytest.mark.parametrize(
+        "themetric, thefunctype",
+        [
+            ("correlation", "correlation"),
+            ("mutualinfo", "mutualinfo"),
+            ("hybrid", "hybrid"),
+            ("riptide", "correlation"),
+        ],
+    )
+    def test_every_similarity_metric_has_a_fitter_type(
+        self, themetric: str, thefunctype: str
+    ) -> None:
+        """Every --similaritymetric maps to a function type the fitter accepts (audit M16).
+
+        Parameters
+        ----------
+        themetric : str
+            The --similaritymetric value.
+        thefunctype : str
+            The function type it should map to.
+        """
+        assert tide_simfunc.fitterfunctype(themetric) == thefunctype
+        fitter = tide_simfunc.SimilarityFunctionFitter(
+            functype=tide_simfunc.fitterfunctype(themetric)
+        )
+        assert fitter.functype == thefunctype
+
     def test_init_rejects_an_unknown_functype(self) -> None:
         """An unknown function type still stops the run."""
         with pytest.raises(SystemExit):

@@ -2145,7 +2145,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     # initialize the similarity function fitter; set its function type now, because the
     # pass 1 significance estimate fits null functions before the first delay fit does
     theFitter = tide_simFuncClasses.SimilarityFunctionFitter(
-        functype=optiondict["similaritymetric"],
+        functype=tide_simFuncClasses.fitterfunctype(optiondict["similaritymetric"]),
         lagmod=optiondict["lagmod"],
         lthreshval=optiondict["lthreshval"],
         uthreshval=optiondict["uthreshval"],

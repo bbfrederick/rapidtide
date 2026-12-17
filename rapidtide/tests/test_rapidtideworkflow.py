@@ -1761,9 +1761,17 @@ if __name__ == "__main__":
 # ==================== the pass 1 null fit uses the run's similarity metric ====================
 
 
-@pytest.mark.parametrize("themetric", ["correlation", "mutualinfo", "hybrid"])
+@pytest.mark.parametrize(
+    "themetric, thefunctype",
+    [
+        ("correlation", "correlation"),
+        ("mutualinfo", "mutualinfo"),
+        ("hybrid", "hybrid"),
+        ("riptide", "correlation"),
+    ],
+)
 def test_the_pass_one_null_fit_uses_the_similarity_metric(
-    thetinydataset: dict, monkeypatch: pytest.MonkeyPatch, themetric: str
+    thetinydataset: dict, monkeypatch: pytest.MonkeyPatch, themetric: str, thefunctype: str
 ) -> None:
     """The fitter is built with the run's similarity metric (audit M16).
 
@@ -1779,6 +1787,9 @@ def test_the_pass_one_null_fit_uses_the_similarity_metric(
         Wraps the null distribution calculation to record the fitter it is given.
     themetric : str
         The --similaritymetric value to run with.
+    thefunctype : str
+        The function type the fitter should have; riptide's null functions are
+        correlations.
     """
     thefunctypes = []
     therealgetnull = tide_nullsimfunc.getNullDistributionData
@@ -1801,4 +1812,4 @@ def test_the_pass_one_null_fit_uses_the_similarity_metric(
             thetinydataset["fullmask"],
         ],
     )
-    assert thefunctypes == [themetric]
+    assert thefunctypes == [thefunctype]
