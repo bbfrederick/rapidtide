@@ -36,7 +36,7 @@ import pytest
 import rapidtide.io as tide_io
 import rapidtide.resample as tide_resample
 import rapidtide.workflows.rapidtide_parser as rapidtide_parser
-from rapidtide.tests.utils import run_rapidtide
+from rapidtide.tests.utils import run_rapidtide, run_retroregress
 from rapidtide.workflows.rapidtide import (
     checkforzeromean,
     computesynctime,
@@ -1098,6 +1098,193 @@ def test_sigmalimit_rejects_wider_fits(thetinydataset):
             thelimitvalue = float(np.median(thewidths["nolimit"][themasks["nolimit"]]))
     assert np.sum(themasks["limited"]) < np.sum(themasks["nolimit"])
     assert np.all(thewidths["limited"][themasks["limited"]] <= thelimitvalue + 1e-4)
+
+
+@pytest.fixture(scope="module")
+def theslicetimeddataset(tmp_path_factory):
+    """
+    Build a dataset with no real delays, whose slices are each sampled at a different
+    point in the TR, as uncorrected multislice data is.
+
+    Parameters
+    ----------
+    tmp_path_factory : pytest.TempPathFactory
+        Create a temporary directory for fixture files.
+
+    Returns
+    -------
+    dict
+        Paths keyed by role, the containing directory under "dir", and the acquisition
+        time of each slice in seconds under "slicetimes".
+    """
+    thedir = tmp_path_factory.mktemp("slicetimed")
+    thexsize, theysize, thenumslices, thetimepoints, thetr = 4, 4, 4, 120, 1.5
+    thefractions = np.array([0.0, 0.5, 0.25, 0.75])
+    theslicetimes = thefractions * thetr
+    thetimes = np.arange(thetimepoints) * thetr
+    therng = np.random.RandomState(7)
+    thebase = _makelfo(2 * thetimepoints + 40, 2.0 / thetr, seed=13)
+    thebasetimes = (np.arange(2 * thetimepoints + 40) - 20) * thetr / 2.0
+    thedata = np.zeros((thexsize, theysize, thenumslices, thetimepoints), dtype=np.float32)
+    for thez in range(thenumslices):
+        # every voxel carries the same signal; slice z just samples it slicetimes[z] late
+        thesampled = np.interp(thetimes + theslicetimes[thez], thebasetimes, thebase)
+        for thex in range(thexsize):
+            for they in range(theysize):
+                thedata[thex, they, thez, :] = (
+                    100.0 + 10.0 * thesampled + therng.normal(0.0, 0.2, thetimepoints)
+                )
+    theshape = (thexsize, theysize, thenumslices)
+    thefractionfile = thedir / "slicefractions.txt"
+    thefractionfile.write_text("\n".join(f"{x}" for x in thefractions) + "\n")
+    thesidecar = str(thedir / "slicetiming.json")
+    tide_io.writedicttojson({"SliceTiming": list(theslicetimes)}, thesidecar)
+    return {
+        "dir": str(thedir),
+        "tr": thetr,
+        "shape": theshape,
+        "slicetimes": theslicetimes,
+        "fractionfile": str(thefractionfile),
+        "sidecar": thesidecar,
+        "fmri": _savevolume(str(thedir / "slicetimed.nii.gz"), thedata, thetr=thetr),
+        "fullmask": _savevolume(str(thedir / "full.nii.gz"), np.ones(theshape, dtype=np.float32)),
+    }
+
+
+def _readmap(theoutputroot: str, thename: str) -> np.ndarray:
+    """
+    Read one of a run's 3D maps.
+
+    Parameters
+    ----------
+    theoutputroot : str
+        The run's output root.
+    thename : str
+        The map's desc, e.g. "maxtime".
+
+    Returns
+    -------
+    np.ndarray
+        The map.
+    """
+    dummy, themap, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-{thename}_map.nii.gz"
+    )
+    return themap
+
+
+def test_slicetimes_put_the_delays_in_acquisition_time(theslicetimeddataset):
+    """--slicetimes must remove slice timing stripes from the delay maps (audit M6).
+
+    It used to be parsed and never read.  Every voxel here sees the same signal, and only
+    the slice acquisition times differ, so the corrected delays must be the same in every
+    slice, exactly the uncorrected ones plus each slice's time, and saved alongside them.
+    The text file (fractions of a TR) and the BIDS sidecar (seconds) must agree.
+    """
+    thedataset = theslicetimeddataset
+    # no spatial filtering, which would blend neighbouring slices' timing together
+    theextra = ["--numnull", "0", "--corrmask", thedataset["fullmask"], "--spatialfilt", "0"]
+    theroots = {
+        thename: _runtiny(thedataset, f"slicetimes_{thename}", theextra + theslicetimeargs)
+        for thename, theslicetimeargs in (
+            ("none", []),
+            ("fractions", ["--slicetimes", thedataset["fractionfile"]]),
+            ("sidecar", ["--slicetimes", thedataset["sidecar"]]),
+            ("norefine", ["--slicetimes", thedataset["fractionfile"], "--norefinedelay"]),
+        )
+    }
+    theslicetimes = np.broadcast_to(thedataset["slicetimes"], thedataset["shape"])
+    themaxtimes = {thename: _readmap(theroot, "maxtime") for thename, theroot in theroots.items()}
+
+    # uncorrected, each slice looks early by its acquisition time
+    theuncorrectedmeans = np.mean(themaxtimes["none"], axis=(0, 1))
+    np.testing.assert_allclose(
+        theuncorrectedmeans - theuncorrectedmeans[0], -thedataset["slicetimes"], atol=0.1
+    )
+    for thename in ("fractions", "sidecar", "norefine"):
+        np.testing.assert_allclose(_readmap(theroots[thename], "sliceoffset"), theslicetimes)
+        np.testing.assert_allclose(
+            themaxtimes[thename], themaxtimes["none"] + theslicetimes, atol=1e-5
+        )
+        assert np.ptp(np.mean(themaxtimes[thename], axis=(0, 1))) < 0.1
+    assert not os.path.exists(f"{theroots['none']}_desc-sliceoffset_map.nii.gz")
+    # without delay refinement there is no refined map, and maxtime is still corrected
+    assert os.path.exists(f"{theroots['fractions']}_desc-maxtimerefined_map.nii.gz")
+    assert not os.path.exists(f"{theroots['norefine']}_desc-maxtimerefined_map.nii.gz")
+
+
+def test_slice_offsets_come_back_out_downstream(theslicetimeddataset, tmp_path):
+    """Tools that regress against the data must undo the slice timing offsets (audit M6).
+
+    removesliceoffsets must return a --slicetimes run's delays to the data's own grid, and
+    retroregress must clean the data exactly as it does for the uncorrected run, while
+    writing its delays in acquisition time with the offset map beside them.
+    """
+    thedataset = theslicetimeddataset
+    theextra = ["--numnull", "0", "--corrmask", thedataset["fullmask"], "--spatialfilt", "0"]
+    theroots = {
+        "none": _runtiny(thedataset, "slicetimes_roundtripnone", theextra),
+        "slicetimes": _runtiny(
+            thedataset,
+            "slicetimes_roundtrip",
+            theextra + ["--slicetimes", thedataset["fractionfile"]],
+        ),
+    }
+    theuncorrected = _readmap(theroots["none"], "maxtime")
+    thefile = f"{theroots['slicetimes']}_desc-maxtime_map.nii.gz"
+    dummy, thecorrected, theheader, dummy2, dummy3 = tide_io.readfromnifti(thefile)
+    np.testing.assert_allclose(
+        tide_io.removesliceoffsets(thecorrected, thefile, theheader), theuncorrected, atol=1e-5
+    )
+    # a delay map without an offset map beside it is left alone
+    thelonely = str(tmp_path / "lonely_desc-maxtime_map.nii.gz")
+    _savevolume(thelonely, theuncorrected.astype(np.float32))
+    assert tide_io.removesliceoffsets(theuncorrected, thelonely, theheader) is theuncorrected
+    # an offset map on another grid is refused rather than misapplied
+    themismatched = str(tmp_path / "mismatched_desc-maxtime_map.nii.gz")
+    _savevolume(themismatched, theuncorrected.astype(np.float32))
+    _savevolume(
+        str(tmp_path / "mismatched_desc-sliceoffset_map.nii.gz"),
+        np.zeros((2, 2, 2), dtype=np.float32),
+    )
+    with pytest.raises(ValueError, match="does not match the grid of"):
+        tide_io.removesliceoffsets(theuncorrected, themismatched, theheader)
+
+    theretro = {}
+    for thename, theroot in theroots.items():
+        theretro[thename] = str(tmp_path / f"retro_{thename}")
+        run_retroregress(
+            [thedataset["fmri"], theroot, "--alternateoutput", theretro[thename], "--nprocs", "1"]
+        )
+    dummy, thecleannone, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theretro['none']}_desc-lfofilterCleaned_bold.nii.gz"
+    )
+    dummy, thecleanslice, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theretro['slicetimes']}_desc-lfofilterCleaned_bold.nii.gz"
+    )
+    np.testing.assert_allclose(thecleanslice, thecleannone, atol=1e-4)
+    theoffsets = _readmap(theretro["slicetimes"], "sliceoffset")
+    np.testing.assert_allclose(
+        theoffsets, np.broadcast_to(thedataset["slicetimes"], thedataset["shape"])
+    )
+    np.testing.assert_allclose(
+        _readmap(theretro["slicetimes"], "maxtimerefined"),
+        _readmap(theretro["none"], "maxtimerefined") + theoffsets,
+        atol=1e-5,
+    )
+
+
+def test_a_slice_time_count_mismatch_is_rejected(theslicetimeddataset, tmp_path):
+    """A slice timing file for a different number of slices must stop the run."""
+    thebadfile = tmp_path / "threeslices.txt"
+    thebadfile.write_text("0.0\n0.33\n0.66\n")
+    with pytest.raises(ValueError, match="gives 3 slice times, but the data has 4 slices"):
+        _runtiny(
+            theslicetimeddataset,
+            "slicetimes_mismatch",
+            ["--numnull", "0", "--corrmask", theslicetimeddataset["fullmask"]]
+            + ["--slicetimes", str(thebadfile)],
+        )
 
 
 def test_a_written_regressor_reads_back_with_the_same_alignment(thetinydataset, tmp_path):

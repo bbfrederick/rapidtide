@@ -545,6 +545,11 @@ def retroregress(args: Any) -> None:
     ) = tide_io.readfromnifti(lagtimesfile)
     if not tide_io.checkspacematch(fmri_header, lagtimes_header):
         raise ValueError("lagtimes dimensions do not match fmri dimensions")
+    # these delays rebuild regressors against the data, so they must be on its time grid;
+    # any slice timing offsets rapidtide added go back on the delays this writes out
+    sliceoffsetmap = tide_io.readsliceoffsets(lagtimesfile, lagtimes_header)
+    if sliceoffsetmap is not None:
+        lagtimes = lagtimes - sliceoffsetmap.reshape(lagtimes.shape)
     if args.debug:
         print(f"{lagtimes.shape=}")
     lagtimes_spacebytime = lagtimes.reshape((numspatiallocs))
@@ -612,6 +617,9 @@ def retroregress(args: Any) -> None:
     print("selecting valid voxels")
     fmri_data_valid = fmri_data_spacebytime[validvoxels, :]
     lagtimes_valid = lagtimes_spacebytime[validvoxels]
+    sliceoffsets_valid = (
+        None if sliceoffsetmap is None else sliceoffsetmap.reshape(numspatiallocs)[validvoxels]
+    )
     corrmask_valid = corrmask_spacebytime[validvoxels]
     procmask_valid = procmask_spacebytime[validvoxels]
     if args.sLFOfiltmask:
@@ -1147,13 +1155,24 @@ def retroregress(args: Any) -> None:
                     "Delay offset correction from delay refinement",
                 ),
                 (
-                    lagtimesrefined_valid,
+                    lagtimesrefined_valid
+                    + (0.0 if sliceoffsets_valid is None else sliceoffsets_valid),
                     "maxtimerefined",
                     "map",
                     "second",
                     "Lag time in seconds, refined",
                 ),
             ]
+            if sliceoffsets_valid is not None:
+                maplist += [
+                    (
+                        sliceoffsets_valid,
+                        "sliceoffset",
+                        "map",
+                        "second",
+                        "Slice acquisition time added to the delays in the maxtime maps",
+                    )
+                ]
 
         # write the 3D maps
         tide_io.savemaplist(

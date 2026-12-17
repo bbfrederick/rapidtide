@@ -2379,6 +2379,196 @@ def getslicetimesfromfile(slicetimename: str) -> Tuple[NDArray, bool, bool]:
     return slicetimes, normalizedtotr, fileisbidsjson
 
 
+def getsliceoffsets(slicetimename: str, tr: float, inseconds: bool = False) -> NDArray:
+    """
+    Read a slice timing file and return each slice's acquisition time in seconds.
+
+    BIDS sidecars always give times in seconds.  Other (FSL style) files give them as
+    fractions of a TR, unless ``inseconds`` says otherwise.
+
+    Parameters
+    ----------
+    slicetimename : str
+        A BIDS sidecar (.json) with a SliceTiming entry, or a text file with one time per
+        slice.
+    tr : float
+        The repetition time of the data, in seconds.
+    inseconds : bool, optional
+        A non-json file already gives times in seconds.  Default is False.
+
+    Returns
+    -------
+    NDArray
+        The acquisition time of each slice relative to the start of the TR, in seconds.
+
+    Raises
+    ------
+    ValueError
+        If any slice time falls outside [0, tr).
+    """
+    slicetimes, normalizedtotr, dummy = getslicetimesfromfile(slicetimename)
+    slicetimes = np.asarray(slicetimes, dtype=np.float64).reshape(-1)
+    if normalizedtotr and not inseconds:
+        slicetimes = slicetimes * tr
+    if np.any(slicetimes < 0.0) or np.any(slicetimes >= tr):
+        raise ValueError(
+            f"slice times in {slicetimename} must lie in [0, TR={tr}) seconds, but range from "
+            f"{np.min(slicetimes)} to {np.max(slicetimes)}; if the file gives seconds rather "
+            "than fractions of a TR, say so with --slicetimesareinseconds"
+        )
+    return slicetimes
+
+
+def getsliceaxis(theheader: Any) -> int:
+    """
+    Find which axis of a NIFTI volume its slices were acquired along.
+
+    Parameters
+    ----------
+    theheader : Any
+        A NIFTI header.  If it records the slice dimension (dim_info) that is used,
+        otherwise the third (z) axis is assumed.
+
+    Returns
+    -------
+    int
+        The slice axis: 0, 1 or 2.
+    """
+    try:
+        dummy, dummy2, thesliceaxis = theheader.get_dim_info()
+    except AttributeError:
+        thesliceaxis = None
+    return 2 if thesliceaxis is None else int(thesliceaxis)
+
+
+def makesliceoffsetmap(
+    sliceoffsets: NDArray, spatialshape: Tuple[int, int, int], sliceaxis: int = 2
+) -> NDArray:
+    """
+    Spread per-slice acquisition times over a volume.
+
+    Parameters
+    ----------
+    sliceoffsets : NDArray
+        The acquisition time of each slice in seconds, one per slice.
+    spatialshape : tuple of int
+        The (x, y, z) shape of the volume.
+    sliceaxis : int, optional
+        The axis the slices lie along.  Default is 2 (z).
+
+    Returns
+    -------
+    NDArray
+        A volume of ``spatialshape`` holding each voxel's slice acquisition time.
+
+    Raises
+    ------
+    ValueError
+        If the number of slice times does not match the volume's extent along
+        ``sliceaxis``.
+    """
+    if len(sliceoffsets) != spatialshape[sliceaxis]:
+        raise ValueError(
+            f"the slice timing file gives {len(sliceoffsets)} slice times, but the data has "
+            f"{spatialshape[sliceaxis]} slices along axis {sliceaxis}"
+        )
+    thebroadcastshape = [1, 1, 1]
+    thebroadcastshape[sliceaxis] = len(sliceoffsets)
+    return np.broadcast_to(
+        np.asarray(sliceoffsets, dtype=np.float64).reshape(thebroadcastshape), spatialshape
+    ).copy()
+
+
+def sliceoffsetmapname(lagtimesfile: str) -> str:
+    """
+    Name the slice offset map rapidtide writes alongside a delay map.
+
+    Parameters
+    ----------
+    lagtimesfile : str
+        A rapidtide delay map, e.g. ``XXX_desc-maxtime_map.nii.gz`` or
+        ``XXX_desc-maxtimerefined_map.nii.gz``.
+
+    Returns
+    -------
+    str
+        ``XXX_desc-sliceoffset_map.nii.gz``.  For a file that does not follow rapidtide's
+        naming, the map that would sit beside it (which then will not exist).
+    """
+    thedir, thename = os.path.split(lagtimesfile)
+    theloc = thename.find("_desc-maxtime")
+    theroot = thename[:theloc] if theloc >= 0 else niftisplitext(thename)[0]
+    return os.path.join(thedir, f"{theroot}_desc-sliceoffset_map.nii.gz")
+
+
+def readsliceoffsets(lagtimesfile: str, refheader: Any) -> Optional[NDArray]:
+    """
+    Read the slice offset map rapidtide wrote alongside a delay map, if there is one.
+
+    When rapidtide is given slice times, it adds each voxel's slice acquisition time to the
+    delays it reports and writes the offsets it added as ``desc-sliceoffset_map``.
+
+    Parameters
+    ----------
+    lagtimesfile : str
+        A rapidtide delay map, e.g. ``XXX_desc-maxtime_map.nii.gz``.
+    refheader : Any
+        Header of the delay map, to check the offset map is on the same grid.
+
+    Returns
+    -------
+    NDArray or None
+        The offset map in seconds, or None if the delay map has none beside it.
+
+    Raises
+    ------
+    ValueError
+        If the offset map is on a different grid than the delay map.
+    """
+    theoffsetfile = sliceoffsetmapname(lagtimesfile)
+    if not os.path.isfile(theoffsetfile):
+        return None
+    print(f"reading the slice timing offsets in {theoffsetfile}")
+    dummy, theoffsets, theoffsetheader, dummy2, dummy3 = readfromnifti(theoffsetfile)
+    if not checkspacematch(refheader, theoffsetheader):
+        raise ValueError(f"{theoffsetfile} does not match the grid of {lagtimesfile}")
+    return theoffsets
+
+
+def removesliceoffsets(lagtimes: NDArray, lagtimesfile: str, refheader: Any) -> NDArray:
+    """
+    Put a rapidtide delay map back on the data's own time grid.
+
+    Tools that rebuild sLFO regressors against the data itself need the delays as the
+    data samples them, so this takes out any slice acquisition times rapidtide added
+    (see ``readsliceoffsets``).  A delay map with no offset map beside it is returned
+    unchanged.
+
+    Parameters
+    ----------
+    lagtimes : NDArray
+        The delay map read from ``lagtimesfile``.
+    lagtimesfile : str
+        The file the delays were read from.
+    refheader : Any
+        Header of the delay map, to check the offset map is on the same grid.
+
+    Returns
+    -------
+    NDArray
+        The delays on the data's time grid.
+
+    Raises
+    ------
+    ValueError
+        If the offset map is on a different grid than the delay map.
+    """
+    theoffsets = readsliceoffsets(lagtimesfile, refheader)
+    if theoffsets is None:
+        return lagtimes
+    return lagtimes - theoffsets.reshape(lagtimes.shape)
+
+
 def readbidssidecar(inputfilename: str) -> Dict[str, Any]:
     """
     Read key value pairs out of a BIDS sidecar file

@@ -620,8 +620,25 @@ def _get_parser() -> Any:
         action="store",
         type=lambda x: pf.is_valid_file(parser, x),
         metavar="FILE",
-        help=("Apply offset times from FILE to each slice in the dataset."),
+        help=(
+            "Slice acquisition times for data that has not been slice time corrected.  FILE is a "
+            "BIDS sidecar (.json, times in seconds) or a text file with one time per slice "
+            "(fractions of a TR, FSL style, unless --slicetimesareinseconds is given).  "
+            "Fitting and sLFO removal are unchanged; each voxel's slice time is added to the "
+            "delays in the maxtime and maxtimerefined maps, and the offsets are saved as "
+            "desc-sliceoffset_map so that retroregress, retrolagtcs and delayvar can take them "
+            "back out.  NIFTI input only."
+        ),
         default=None,
+    )
+    preproc.add_argument(
+        "--slicetimesareinseconds",
+        action="store_true",
+        help=(
+            "A non-json --slicetimes file gives times in seconds rather than fractions of a "
+            "TR.  Has no effect for a BIDS sidecar, which always gives seconds."
+        ),
+        default=False,
     )
     preproc.add_argument(
         "--numskip",
@@ -2247,6 +2264,16 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
         raise ValueError(
             "--resolvedelays needs a volumetric (NIFTI or Blood Zarr) input; it cannot be "
             "used with text or CIFTI data, which have no 3D voxel neighbourhood."
+        )
+
+    if args["slicetimes"] is not None and (
+        tide_io.checkiftext(args["in_file"])
+        or tide_io.checkifcifti(args["in_file"])
+        or tide_zarrio.is_zarr(args["in_file"])
+    ):
+        raise ValueError(
+            "--slicetimes needs NIFTI input; text, CIFTI and Blood Zarr data have no slices "
+            "to apply slice times to."
         )
 
     if tide_zarrio.is_zarr(args["in_file"]):
