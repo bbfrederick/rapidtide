@@ -22,6 +22,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 
+import rapidtide.filter as tide_filt
 import rapidtide.workflows.rapidtide_parser as rp
 from rapidtide.tests.utils import get_examples_path, get_test_temp_path
 
@@ -907,6 +908,73 @@ def test_nodelayfit_sets_the_lag_window(local=False):
     assert (args["lagmin"], args["lagmax"]) == (rp.DEFAULT_LAGMIN, rp.DEFAULT_LAGMAX)
 
 
+def test_presets_keep_the_users_denoising_and_filter_choices(local=False):
+    """
+    Presets must not override --nodenoise or --filterband (audit M11). --denoising
+    forced regression filtering on and --CVR forced it off, whatever the user asked for,
+    and --CVR installed its passband over a --filterband the user had chosen.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    exroot = _resolve_examples_path(local)
+    regfile = f"{exroot}/sub-RAPIDTIDETEST_desc-oversampledmovingregressor_timeseries.json:pass3"
+    cvr = ["--CVR", "--regressor", regfile]
+
+    # regression filtering: each preset's own setting, unless the user turned it off
+    for theargs, theexpected in (
+        ([], True),
+        (["--nodenoise"], False),
+        (["--noglm"], False),
+        (["--delaymapping"], True),
+        (["--denoising"], True),
+        (["--denoising", "--nodenoise"], False),
+        (["--denoising", "--noglm"], False),
+        (cvr, False),
+        (cvr + ["--nodenoise"], False),
+        (["--globalpreselect"], False),
+        (["--globalpreselect", "--nodenoise"], False),
+    ):
+        args, dummy = _run_parser(theargs, local=local)
+        assert args["dolinfitfilt"] is theexpected, theargs
+
+    def _passband(theband):
+        """The pass frequencies of a predefined band."""
+        thefilter = tide_filt.NoncausalFilter(theband)
+        dummy, lowerpass, upperpass, dummy2 = thefilter.getfreqs()
+        return lowerpass, upperpass
+
+    # with no filter given, --CVR uses its own passband
+    args, theprefilter = _run_parser(cvr, local=local)
+    thecvrband = (rp.DEFAULT_CVRMAPPING_FILTER_LOWERPASS, rp.DEFAULT_CVRMAPPING_FILTER_UPPERPASS)
+    assert tuple(args["passvec"]) == thecvrband
+    assert args["filterband"] == "None"
+    assert (args["lowerpass"], args["upperpass"]) == thecvrband
+
+    # a band the user chose survives, even when it is the default band
+    for theband in ("vlf", "lfo", "None"):
+        args, theprefilter = _run_parser(cvr + ["--filterband", theband], local=local)
+        assert args["passvec"] is None, theband
+        assert args["filterband"] == theband
+        assert theprefilter.getfreqs() == tide_filt.NoncausalFilter(theband).getfreqs()
+    args, dummy = _run_parser(cvr + ["--filterband", "vlf"], local=local)
+    assert (args["lowerpass"], args["upperpass"]) == _passband("vlf")
+
+    # so do the user's own frequencies
+    args, dummy = _run_parser(cvr + ["--filterfreqs", "0.02", "0.05"], local=local)
+    assert tuple(args["passvec"]) == (0.02, 0.05)
+    assert (args["lowerpass"], args["upperpass"]) == (0.02, 0.05)
+
+    # outside --CVR, giving the band is recorded and the default is not
+    args, dummy = _run_parser([], local=local)
+    assert args["filterband"] == "lfo"
+    assert "filterband_nondefault" not in args
+    args, dummy = _run_parser(["--filterband", "vlf"], local=local)
+    assert args["filterband_nondefault"]
+
+
 def test_nirs_keeps_the_users_preservefiltering(local=False):
     """
     --nirs sets preservefiltering to False and despeckle_passes to 0, but must keep
@@ -969,4 +1037,5 @@ if __name__ == "__main__":
     test_disablecontainermemfix_is_gone(local=True)
     test_thread_counts_take_negative_values(local=True)
     test_nodelayfit_sets_the_lag_window(local=True)
+    test_presets_keep_the_users_denoising_and_filter_choices(local=True)
     test_nirs_keeps_the_users_preservefiltering(local=True)

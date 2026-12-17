@@ -1327,13 +1327,13 @@ def _get_parser() -> Any:
     slfofilt.add_argument(
         "--nodenoise",
         dest="dolinfitfilt",
-        action="store_false",
+        action=pf.IndicateSpecifiedStoreFalseAction,
         help=(
             "Turn off regression filtering to remove delayed "
             "regressor from each voxel (disables output of "
             "fitNorm)."
         ),
-        default=True,
+        default="auto",
     )
     slfofilt.add_argument(
         "--denoisesourcefile",
@@ -1934,14 +1934,14 @@ def _get_parser() -> Any:
     deprecated.add_argument(
         "--noglm",
         dest="dolinfitfilt",
-        action="store_false",
+        action=pf.IndicateSpecifiedStoreFalseAction,
         help=(
             "Turn off regression filtering to remove delayed "
             "regressor from each voxel (disables output of "
             "fitNorm)."
             "***DEPRECATED***: Use '--nodenoise' instead."
         ),
-        default=True,
+        default="auto",
     )
 
     # Debugging options
@@ -2523,7 +2523,7 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
         pf.setifnotset(args, "refineoffset", True)
         pf.setifnotset(args, "refinedelay", True)
         pf.setifnotset(args, "zerooutbadfit", False)
-        args["dolinfitfilt"] = True
+        pf.setifnotset(args, "dolinfitfilt", True)
 
     if args["docvrmap"]:
         LGR.warning(
@@ -2533,20 +2533,20 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
             raise ValueError(
                 "CVR mapping requires an externally supplied regresssor file - terminating."
             )
-        if args["passvec"] is None:
+        # the CVR passband only replaces the default filter, not one the user chose
+        if args["passvec"] is None and "filterband_nondefault" not in args:
             args["passvec"] = (
                 DEFAULT_CVRMAPPING_FILTER_LOWERPASS,
                 DEFAULT_CVRMAPPING_FILTER_UPPERPASS,
             )
-        pf.setifnotset(args, "despeckle_passes", DEFAULT_CVRMAPPING_DESPECKLE_PASSES)
-        if args["filterband"] == pf.DEFAULT_FILTERBAND:
             args["filterband"] = "None"
+        pf.setifnotset(args, "despeckle_passes", DEFAULT_CVRMAPPING_DESPECKLE_PASSES)
         pf.setifnotset(args, "lagmin", DEFAULT_CVRMAPPING_LAGMIN)
         pf.setifnotset(args, "lagmax", DEFAULT_CVRMAPPING_LAGMAX)
         pf.setifnotset(args, "preservefiltering", True)
         pf.setifnotset(args, "passes", 1)
         pf.setifnotset(args, "outputlevel", "min")
-        args["dolinfitfilt"] = False
+        pf.setifnotset(args, "dolinfitfilt", False)
 
     if args["initregressorpreselect"]:
         LGR.warning(
@@ -2601,6 +2601,7 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     pf.setifnotset(args, "despeckle_passes", DEFAULT_DESPECKLE_PASSES)
     pf.setifnotset(args, "refinedespeckled", True)
     pf.setifnotset(args, "saveintermediatemaps", False)
+    pf.setifnotset(args, "dolinfitfilt", True)
 
     # clamp passes and despeckle_passes to valid ranges
     args["passes"] = np.max([args["passes"], 1])
