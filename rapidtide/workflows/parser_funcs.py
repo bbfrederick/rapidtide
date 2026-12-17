@@ -1424,7 +1424,7 @@ def addfilteropts(
         )
         filt_opts.add_argument(
             "--padtype",
-            dest="ncfiltpadtype",
+            dest="prefilterpadtype",
             action="store",
             type=str,
             choices=["reflect", "zero", "cyclic", "constant", "constant+"],
