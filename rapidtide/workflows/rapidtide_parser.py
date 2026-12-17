@@ -2131,9 +2131,9 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     args["lthreshval"] = 0.0
     # zero out peaks with correlations higher than this value
     args["uthreshval"] = 1.0
-    # width of the reference autocorrelation function
-    args["absmaxsigma"] = 10000.0
-    # width of the reference autocorrelation function
+    # widest similarity peak the fitter accepts, from --sigmalimit
+    args["absmaxsigma"] = args["widthmax"]
+    # narrowest similarity peak the fitter accepts
     args["absminsigma"] = 0.05
     # number of MADs away from the median to consider an outlier
     args["sigdistoutlierfac"] = 10.0

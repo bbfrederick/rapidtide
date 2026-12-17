@@ -689,6 +689,23 @@ def test_despeckle_thresh_activates_despeckle_passes(local=False):
     assert args["despeckle_passes"] == 1
 
 
+def test_sigmalimit_sets_the_fitters_width_limit(local=False):
+    """
+    --sigmalimit must become the fitter's absmaxsigma (audit M2).  It used to be
+    stored as widthmax and never read, while the fitter got a hardcoded 10000 s.
+
+    Parameters
+    ----------
+    local : bool, optional
+        Use the local mode of the test harness.
+    """
+    args, dummy = _run_parser(local=local)
+    assert args["absmaxsigma"] == rp.DEFAULT_SIGMAMAX
+    args, dummy = _run_parser(["--sigmalimit", "4.0"], local=local)
+    assert args["widthmax"] == 4.0
+    assert args["absmaxsigma"] == 4.0
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -703,3 +720,4 @@ if __name__ == "__main__":
     test_denoising_preserves_unrelated_user_flags(local=True)
     test_nohistzero_follows_zerooutbadfit(local=True)
     test_despeckle_thresh_activates_despeckle_passes(local=True)
+    test_sigmalimit_sets_the_fitters_width_limit(local=True)
