@@ -788,6 +788,37 @@ def test_padtype_reaches_rapidtides_prefilter(local=False):
     assert theprefilter.padtype == "zero"
 
 
+def test_slicetimes_needs_nifti_input(local=False):
+    """
+    --slicetimes applies one time per slice, so input without slices must be refused
+    (audit M6), and --slicetimesareinseconds must be recorded.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    exroot = get_examples_path(local)
+    ttroot = get_test_temp_path(local)
+    theslicefile = os.path.join(ttroot, "parsertestslicetimes.txt")
+    np.savetxt(theslicefile, np.linspace(0.0, 0.9, 10))
+    for theinput, theextra in (
+        ("sub-NIRSRAPIDTIDETEST.txt", ["--datatstep", "0.2560"]),
+        ("sub-RAPIDTIDETEST_cifti.ptseries.nii", []),
+    ):
+        arglist = [f"{exroot}/{theinput}", f"{ttroot}/parsertestdummy"]
+        with pytest.raises(ValueError, match="--slicetimes needs NIFTI input"):
+            rp.process_args(inputargs=arglist + ["--slicetimes", theslicefile] + theextra)
+
+    args, dummy = _run_parser(["--slicetimes", theslicefile], local=local)
+    assert args["slicetimes"] == theslicefile
+    assert not args["slicetimesareinseconds"]
+    args, dummy = _run_parser(
+        ["--slicetimes", theslicefile, "--slicetimesareinseconds"], local=local
+    )
+    assert args["slicetimesareinseconds"]
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -807,3 +838,4 @@ if __name__ == "__main__":
     test_resolvedelays_rejects_text_and_cifti_input(local=True)
     test_sigmalimit_sets_the_fitters_width_limit(local=True)
     test_padtype_reaches_rapidtides_prefilter(local=True)
+    test_slicetimes_needs_nifti_input(local=True)
