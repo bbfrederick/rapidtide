@@ -801,6 +801,46 @@ def test_a_fixed_delay_map_is_actually_applied(thetinydataset):
     np.testing.assert_allclose(thelagtimes, 1.5, atol=1e-5)
 
 
+@pytest.mark.parametrize("thekind", ["constant", "map"])
+def test_fixed_delays_outside_the_search_range_run(thetinydataset, thekind):
+    """
+    --nodelayfit must cover its fixed delays, even ones outside the default search range.
+
+    The lag window built around the delays never reached lagmin and lagmax, so they kept
+    the default -30 to 30 s, and a delay beyond 30 s indexed past the end of the lag axis
+    (audit M10). Each voxel must now report exactly its fixed delay.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    thekind : str
+        "constant" for a single delay of 40 s, "map" for delays from -25 to 35 s.
+    """
+    theshape = thetinydataset["shape"]
+    if thekind == "constant":
+        thedelay = "40.0"
+        theexpected = np.full(theshape, 40.0)
+        thewindow = (30.0, 50.0)
+    else:
+        theexpected = np.linspace(-25.0, 35.0, int(np.prod(theshape))).reshape(theshape)
+        thedelay = _savevolume(
+            os.path.join(thetinydataset["dir"], "widedelay.nii.gz"),
+            theexpected.astype(np.float32),
+        )
+        thewindow = (-35.0, 45.0)
+    theoutputroot = _runtiny(
+        thetinydataset,
+        f"widedelay{thekind}",
+        ["--corrmask", thetinydataset["fullmask"], "--nodelayfit", "--initialdelay", thedelay],
+    )
+
+    np.testing.assert_allclose(_readmap(theoutputroot, "maxtime"), theexpected, atol=1e-4)
+    assert np.all(np.isfinite(_readmap(theoutputroot, "maxcorr")))
+    theoptions = _readrunoptions(theoutputroot)
+    np.testing.assert_allclose((theoptions["lagmin"], theoptions["lagmax"]), thewindow)
+
+
 def _readrunoptions(theoutputroot: str) -> dict:
     """Read a run's options file.
 

@@ -18,6 +18,7 @@
 #
 import os
 
+import nibabel as nib
 import numpy as np
 import pytest
 
@@ -859,6 +860,53 @@ def test_thread_counts_take_negative_values(local=False):
                 _run_parser([theoption, thebadvalue], local=local)
 
 
+def test_nodelayfit_sets_the_lag_window(local=False):
+    """
+    --nodelayfit's window around the fixed delays must reach lagmin and lagmax, which
+    were copied from the search range before the window was set (audit M10). A delay
+    map's window covers every finite delay in it.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    margin = rp.DEFAULT_FIXDELAY_MARGIN
+
+    # a constant delay, including one far outside the default search range
+    for thedelay in (0.0, 5.0, -3.5, 40.0):
+        args, dummy = _run_parser(["--nodelayfit", "--initialdelay", str(thedelay)], local=local)
+        assert args["fixdelay"]
+        assert args["initialdelayvalue"] == thedelay
+        assert (args["lagmin"], args["lagmax"]) == (thedelay - margin, thedelay + margin)
+        assert tuple(args["lag_extrema"]) == (args["lagmin"], args["lagmax"])
+
+    # --initialdelay defaults to 0.0
+    args, dummy = _run_parser(["--nodelayfit"], local=local)
+    assert (args["lagmin"], args["lagmax"]) == (-margin, margin)
+
+    # a map: the window spans its finite delays, ignoring NaNs and infinities
+    ttroot = get_test_temp_path(local)
+    themapfile = os.path.join(ttroot, "parsertestdelaymap.nii.gz")
+    thedelays = np.array([-2.0, 0.0, 3.0, 40.0, np.nan, np.inf, -np.inf, 1.0]).reshape(2, 2, 2)
+    nib.save(nib.Nifti1Image(thedelays, np.eye(4)), themapfile)
+    args, dummy = _run_parser(["--nodelayfit", "--initialdelay", themapfile], local=local)
+    assert args["initialdelayvalue"] == themapfile
+    assert (args["lagmin"], args["lagmax"]) == (-2.0 - margin, 40.0 + margin)
+
+    # a map with no finite delays falls back to a window around zero
+    theemptyfile = os.path.join(ttroot, "parsertestemptydelaymap.nii.gz")
+    nib.save(nib.Nifti1Image(np.full((2, 2, 2), np.nan), np.eye(4)), theemptyfile)
+    assert rp.fixeddelaywindow(theemptyfile) == (-margin, margin)
+    assert rp.fixeddelaywindow(5.0, margin=2.0) == (3.0, 7.0)
+
+    # without --nodelayfit the search range stands and the initial delay is dropped
+    args, dummy = _run_parser(["--initialdelay", "5.0"], local=local)
+    assert not args["fixdelay"]
+    assert args["initialdelayvalue"] is None
+    assert (args["lagmin"], args["lagmax"]) == (rp.DEFAULT_LAGMIN, rp.DEFAULT_LAGMAX)
+
+
 def test_nirs_keeps_the_users_preservefiltering(local=False):
     """
     --nirs sets preservefiltering to False and despeckle_passes to 0, but must keep
@@ -920,4 +968,5 @@ if __name__ == "__main__":
     test_slicetimes_needs_nifti_input(local=True)
     test_disablecontainermemfix_is_gone(local=True)
     test_thread_counts_take_negative_values(local=True)
+    test_nodelayfit_sets_the_lag_window(local=True)
     test_nirs_keeps_the_users_preservefiltering(local=True)
