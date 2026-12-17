@@ -783,7 +783,10 @@ def _get_parser() -> Any:
         action="store",
         type=str,
         choices=["linear", "circular"],
-        help=("Cross-correlation type (linear or circular). " f'Default is "{DEFAULT_CORRTYPE}".'),
+        help=(
+            "Cross-correlation type (linear or circular).  --zeropadding, if given, "
+            f'overrides this.  Default is "{DEFAULT_CORRTYPE}".'
+        ),
         default=DEFAULT_CORRTYPE,
     )
 
@@ -2151,7 +2154,11 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
 
     # significance estimation
     args["sighistlen"] = 1000
-    if args["corrtype"] == "linear":
+    if args.get("zeropadding_nondefault", False):
+        # an explicit --zeropadding (negative means automatic) overrides --corrtype
+        args["corrpadding"] = args["zeropadding"]
+        LGR.info(f"--zeropadding {args['zeropadding']} overrides --corrtype {args['corrtype']}")
+    elif args["corrtype"] == "linear":
         args["corrpadding"] = -1
         # pf.setifnotset(args, "windowfunc", "None")
     else:

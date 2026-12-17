@@ -1577,8 +1577,10 @@ def fastcorrelate(
     usefft : bool, optional
         If True, use FFT-based convolution for faster computation. Default is True.
     zeropadding : int, optional
-        Zero-padding length. If 0, no padding is applied. If negative, automatic
-        padding is applied. If positive, explicit padding is applied. Default is 0.
+        Zero-padding length. If 0, no padding is applied (a circular correlation). If
+        negative, automatic padding is applied. If positive, that many zeros are
+        added. Whatever the padding, zero lag stays at the same place in the output.
+        Default is 0.
     weighting : str, optional
         Type of weighting to apply. If "None", no weighting is applied. Default is "None".
     threshfrac : float, optional
@@ -1631,10 +1633,12 @@ def fastcorrelate(
         newlen2 = len2 + zeropadding
         paddedinput1 = np.zeros((newlen1), dtype=float)
         paddedinput2 = np.zeros((newlen2), dtype=float)
-        # paddedinput1[0:len1] = input1
+        # input1 sits at the end of its padded copy and input2 at the start of its own,
+        # which moves zero lag zeropadding samples later in the full correlation, and
+        # the padding itself adds another zeropadding at the front of it
         paddedinput1[-len1:] = input1
         paddedinput2[0:len2] = input2
-        startpt = zeropadding
+        startpt = 2 * zeropadding
     else:
         # no pad
         paddedinput1 = input1
@@ -1678,7 +1682,7 @@ def fastcorrelate(
 
         return theweightedcorr[startpt : startpt + outlen]
     else:
-        return np.correlate(paddedinput1, paddedinput2, mode="full")
+        return np.correlate(paddedinput1, paddedinput2, mode="full")[startpt : startpt + outlen]
 
 
 def _centered(arr: NDArray, newsize: Union[int, NDArray]) -> NDArray:

@@ -480,6 +480,33 @@ def arbcorr_lag_axis(debug: bool = False) -> None:
     assert np.fabs(thepeak) <= 1.0 / fasts + 1e-9, f"mixed-rate peak at {thepeak}"
 
 
+def fastcorrelate_padding_keeps_zero_lag_in_place(debug: bool = False) -> None:
+    """Every padding mode must return the same full correlation (audit M4).
+
+    An explicit positive zeropadding used to slice the output from zeropadding rather
+    than 2 * zeropadding, which moved every peak later by the padding, and the non-FFT
+    path did not slice its padded result at all.  For two impulses the correctly
+    aligned answer is np.correlate's full correlation whatever the padding.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    sig1 = np.zeros(200, dtype=float)
+    sig2 = np.zeros(200, dtype=float)
+    sig1[80] = 1.0
+    sig2[90] = 1.0
+    std = np.correlate(sig2, sig1, mode="full")
+    for thepadding in (0, -1, 1, 50, 200, 333):
+        for theusefft in (True, False):
+            thecorr = tide_corr.fastcorrelate(sig2, sig1, usefft=theusefft, zeropadding=thepadding)
+            if debug:
+                print(f"{thepadding=}, {theusefft=}: peak at {np.argmax(thecorr)}")
+            assert thecorr.shape == std.shape
+            np.testing.assert_allclose(thecorr, std, atol=1e-8)
+
+
 def test_correlate(debug=False):
     """
     Verify correlate.
@@ -503,6 +530,7 @@ def test_correlate(debug=False):
     centered_convolve_and_gcc(debug=debug)
     aligntcwithref_basic(debug=debug)
     arbcorr_lag_axis(debug=debug)
+    fastcorrelate_padding_keeps_zero_lag_in_place(debug=debug)
 
 
 if __name__ == "__main__":

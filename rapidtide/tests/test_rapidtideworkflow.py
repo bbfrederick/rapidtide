@@ -42,6 +42,7 @@ from rapidtide.workflows.rapidtide import (
     computesynctime,
     echocancel,
     getregressorstarttime,
+    makepseudodata,
     regressortimeaxis,
     setautosyncoffset,
     setpassoptions,
@@ -895,6 +896,78 @@ def test_a_final_refinement_is_not_reported_as_a_failure(thetinydataset):
     theoptions = _readrunoptions(theoutputroot)
     assert theoptions["refinestopreason"] == "passesreached"
     assert os.path.exists(f"{theoutputroot}_desc-refine_mask.nii.gz")
+
+
+@pytest.mark.unit
+def test_makepseudodata_adds_each_voxels_mean_to_its_moving_signal():
+    """The pseudofile is the voxel mean plus the removed sLFO signal, voxel by voxel."""
+    themean = np.arange(24, dtype=np.float64).reshape((2, 3, 4)) * 10.0
+    thevalid = np.array([1, 5, 23])
+    themoving = np.arange(15, dtype=np.float64).reshape((3, 5))
+    thepseudo = makepseudodata(themean, themoving, thevalid)
+    assert thepseudo.shape == (3, 5)
+    np.testing.assert_array_equal(thepseudo, themoving + np.array([[10.0], [50.0], [230.0]]))
+
+
+@pytest.mark.parametrize("thestalemap", [False, True], ids=["freshdir", "stalemeanmap"])
+def test_makepseudofile_uses_this_runs_mean(thetinydataset, thestalemap):
+    """--makepseudofile must use this run's mean, whatever is in the output folder (audit M44).
+
+    The pseudofile used to be built by rereading desc-mean_map from disk, but that map
+    is only written later in the run.  In a fresh folder the run crashed; in a reused
+    one it silently used the previous run's mean.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    thestalemap : bool
+        Plant a wrong desc-mean_map in the output folder before the run.
+    """
+    theoutputroot = os.path.join(thetinydataset["dir"], f"pseudofile_{thestalemap}")
+    if thestalemap:
+        _savevolume(
+            f"{theoutputroot}_desc-mean_map.nii.gz",
+            np.full(thetinydataset["shape"], -1.0e4, dtype=np.float32),
+        )
+    run_rapidtide(
+        [
+            thetinydataset["fmri"],
+            theoutputroot,
+            "--passes",
+            "1",
+            "--nprocs",
+            "1",
+            "--numnull",
+            "0",
+            "--corrmask",
+            thetinydataset["fullmask"],
+            "--outputlevel",
+            "more",
+            "--makepseudofile",
+        ]
+    )
+
+    # the mean map this run wrote (after its spatial filtering) is the one the
+    # pseudofile is meant to be built on; a planted stale map must have been replaced
+    dummy, themean, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-mean_map.nii.gz"
+    )
+    dummy, thepseudo, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-pseudofile_bold.nii.gz"
+    )
+    dummy, theremoved, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-lfofilterRemoved_bold.nii.gz"
+    )
+    thefitted = np.any(theremoved != 0.0, axis=-1)
+    assert np.sum(thefitted) > 0
+    assert np.all(np.abs(themean[thefitted] - 100.0) < 5.0)
+    thebaseline = (thepseudo - theremoved)[thefitted]
+    np.testing.assert_allclose(
+        thebaseline,
+        np.repeat(themean[thefitted][:, None], thepseudo.shape[-1], axis=1),
+        rtol=1e-5,
+    )
 
 
 def test_sigmalimit_rejects_wider_fits(thetinydataset):

@@ -562,7 +562,9 @@ def permute_phase(time_series: NDArray) -> NDArray:
 
     Creates a surrogate time series with the same power spectrum as the input
     but with randomized phases. Useful for generating null distributions in
-    time series analysis.
+    time series analysis.  The DC term, and for an even length the Nyquist term,
+    are real-valued and are kept as they are, so the surrogate has the same
+    length, mean and total power as the input.
 
     Parameters
     ----------
@@ -574,15 +576,23 @@ def permute_phase(time_series: NDArray) -> NDArray:
     array-like
         Phase-randomized surrogate time series with same length as input
     """
+    thelen = len(time_series)
+
     # Compute the Fourier transform of the time series
     freq_domain = np.fft.rfft(time_series)
 
     # Randomly permute the phase of the Fourier coefficients
     phase = 2.0 * np.pi * (np.random.random(len(freq_domain)) - 0.5)
-    freq_domain = np.abs(freq_domain) * np.exp(1j * phase)
+    permuted_freq = np.abs(freq_domain) * np.exp(1j * phase)
 
-    # Compute the inverse Fourier transform to get the permuted time series
-    permuted_time_series = np.fft.irfft(freq_domain)
+    # the DC term (and the Nyquist term when the length is even) must stay real
+    permuted_freq[0] = freq_domain[0]
+    if thelen % 2 == 0:
+        permuted_freq[-1] = freq_domain[-1]
+
+    # Compute the inverse Fourier transform to get the permuted time series; without
+    # n= an odd length comes back one sample short
+    permuted_time_series = np.fft.irfft(permuted_freq, n=thelen)
 
     return permuted_time_series
 
