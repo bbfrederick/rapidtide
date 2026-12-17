@@ -975,6 +975,45 @@ def test_presets_keep_the_users_denoising_and_filter_choices(local=False):
     assert args["filterband_nondefault"]
 
 
+def test_nirs_keeps_the_users_preservefiltering(local=False):
+    """
+    --nirs sets preservefiltering to False and despeckle_passes to 0, but must keep
+    values the user gave for them (audit M12), while still overriding a preset's.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    exroot = _resolve_examples_path(local)
+    regfile = f"{exroot}/sub-RAPIDTIDETEST_desc-oversampledmovingregressor_timeseries.json:pass3"
+    cvr = ["--CVR", "--regressor", regfile]
+
+    for theargs, thepreserve, thedespeckle in (
+        (["--nirs"], False, 0),
+        (["--nirs", "--preservefiltering"], True, 0),
+        (["--nirs", "--despecklepasses", "3"], False, 3),
+        (["--nirs", "--preservefiltering", "--despecklepasses", "3"], True, 3),
+        # --CVR's preset values give way to the macro, as before
+        (cvr + ["--nirs"], False, 0),
+        (cvr + ["--nirs", "--preservefiltering"], True, 0),
+        # without --nirs, nothing changes
+        (["--preservefiltering"], True, rp.DEFAULT_DESPECKLE_PASSES),
+        ([], False, rp.DEFAULT_DESPECKLE_PASSES),
+    ):
+        args, dummy = _run_parser(theargs, local=local)
+        assert args["preservefiltering"] is thepreserve, theargs
+        assert args["despeckle_passes"] == thedespeckle, theargs
+
+    # the macro's other settings are unchanged
+    args, dummy = _run_parser(["--nirs", "--preservefiltering"], local=local)
+    assert args["nothresh"] is True
+    assert args["dataiszeromean"] is True
+    assert args["refineprenorm"] == "var"
+    assert args["ampthresh"] == 0.7
+    assert args["lagminthresh"] == 0.1
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -999,3 +1038,4 @@ if __name__ == "__main__":
     test_thread_counts_take_negative_values(local=True)
     test_nodelayfit_sets_the_lag_window(local=True)
     test_presets_keep_the_users_denoising_and_filter_choices(local=True)
+    test_nirs_keeps_the_users_preservefiltering(local=True)

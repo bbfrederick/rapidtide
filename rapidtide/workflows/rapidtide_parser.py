@@ -267,8 +267,9 @@ def _get_parser() -> Any:
         action="store_true",
         help=(
             "This is a NIRS analysis - this is a macro that "
-            "sets nothresh, dataiszeromean=True, refineprenorm=var, ampthresh=0.7, and "
-            "lagminthresh=0.1. "
+            "sets nothresh, dataiszeromean=True, refineprenorm=var, ampthresh=0.7, "
+            "lagminthresh=0.1, preservefiltering=False, and despecklepasses=0.  "
+            "--preservefiltering and --despecklepasses, if given, are kept. "
         ),
         default=False,
     )
@@ -2482,6 +2483,14 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     else:
         args["motionfilename"] = None
 
+    # note which settings the macros change were given by the user, since the presets below
+    # mark the values they set as nondefault too
+    usersetkeys = {
+        thekey
+        for thekey in ("preservefiltering", "despeckle_passes")
+        if f"{thekey}_nondefault" in args
+    }
+
     # process analysis modes
     if args["delaymapping"]:
         LGR.warning(
@@ -2567,15 +2576,16 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     if args["nirs"]:
         LGR.warning('Using "nirs" macro. Overriding any affected arguments.')
         args["nothresh"] = True
-        args["preservefiltering"] = False
-        args["preservefiltering_nondefault"] = True
         args["dataiszeromean"] = True
         args["refineprenorm"] = "var"
         args["ampthresh"] = 0.7
         args["ampthreshfromsig"] = False
         args["lagminthresh"] = 0.1
-        args["despeckle_passes"] = 0
-        args["despeckle_passes_nondefault"] = True
+        # these override a preset's value, but not the user's
+        for thekey, theval in (("preservefiltering", False), ("despeckle_passes", 0)):
+            if thekey not in usersetkeys:
+                args[thekey] = theval
+                args[f"{thekey}_nondefault"] = True
 
     # process limitoutput
     if not args["limitoutput"]:
