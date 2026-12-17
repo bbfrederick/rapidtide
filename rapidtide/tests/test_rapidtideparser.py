@@ -713,6 +713,23 @@ def test_zeropadding_sets_the_correlation_padding(local=False):
         assert args["corrpadding"] == theexpected, theextra
 
 
+def test_savelags_survives_every_output_level(local=False):
+    """
+    --savelags must turn on savecorrtimes whatever the output level (audit M5).  Every
+    level used to overwrite it, so it only took effect at "max", which saves it anyway.
+
+    Parameters
+    ----------
+    local : bool, optional
+        Use the local mode of the test harness.
+    """
+    for thelevel in ("min", "less", "normal", "more", "max"):
+        args, dummy = _run_parser(["--outputlevel", thelevel], local=local)
+        assert args["savecorrtimes"] == (thelevel == "max"), thelevel
+        args, dummy = _run_parser(["--outputlevel", thelevel, "--savelags"], local=local)
+        assert args["savecorrtimes"], thelevel
+
+
 def test_resolvedelays_rejects_text_and_cifti_input(local=False):
     """
     --resolvedelays needs a 3D voxel grid, so text and CIFTI inputs must be refused
@@ -753,4 +770,5 @@ if __name__ == "__main__":
     test_nohistzero_follows_zerooutbadfit(local=True)
     test_despeckle_thresh_activates_despeckle_passes(local=True)
     test_zeropadding_sets_the_correlation_padding(local=True)
+    test_savelags_survives_every_output_level(local=True)
     test_resolvedelays_rejects_text_and_cifti_input(local=True)
