@@ -876,6 +876,59 @@ class TestSimilarityFunctionFitter:
         assert maxsigma > 0.25
         assert -1.2 < maxlag < -0.2
 
+    @pytest.mark.parametrize("peakfittype", ["gauss", "gausscf", "fastgauss", "COM"])
+    @pytest.mark.parametrize("pedestal", [0.0, 0.3])
+    def test_fit_mutualinfo_baseline_comes_off_the_values(self, peakfittype, pedestal):
+        """A mutual information function's baseline is subtracted from its values, not from
+        the lag axis (audit M14).
+
+        Subtracting the median from the lag axis moved every fitted lag by the baseline,
+        and adding it back to amplitudes fitted on the raw values counted it twice.
+        """
+        timeaxis = np.arange(-15.0, 15.0, 0.1)
+        truelag, sigma, amp = 2.0, 1.5, 0.4
+        thepeak = amp * np.exp(-((timeaxis - truelag) ** 2) / (2 * sigma**2))
+
+        def _fit(thefunc):
+            """Fit a function as mutual information."""
+            fitter = tide_simfunc.SimilarityFunctionFitter(
+                corrtimeaxis=timeaxis,
+                lagmin=-15.0,
+                lagmax=15.0,
+                functype="mutualinfo",
+                peakfittype=peakfittype,
+                enforcethresh=False,
+            )
+            return fitter.fit(thefunc)
+
+        thefunc = pedestal + thepeak
+        dummy, maxlag, maxval, maxsigma, dummy2, dummy3, dummy4, dummy5 = _fit(thefunc)
+        dummy, dummy2, dummy3, refsigma, dummy4, dummy5, dummy6, dummy7 = _fit(thepeak)
+
+        assert np.median(thefunc) == pytest.approx(pedestal, abs=1e-3)
+        assert maxlag == pytest.approx(truelag, abs=1e-6)
+        assert maxval == pytest.approx(pedestal + amp, abs=1e-6)
+        # the width is the same as with no baseline at all
+        assert maxsigma == pytest.approx(refsigma, rel=1e-4)
+
+    def test_fit_correlation_is_unchanged_by_the_baseline_fix(self):
+        """Correlation has a zero baseline, so its fits are what they were (audit M14)."""
+        timeaxis = np.arange(-15.0, 15.0, 0.1)
+        thefunc = 0.3 + 0.4 * np.exp(-((timeaxis - 2.0) ** 2) / (2 * 1.5**2))
+        expected = {"gauss": 0.68048, "fastgauss": 0.7, "COM": 0.7, "gausscf": 0.68048}
+        for peakfittype, theval in expected.items():
+            fitter = tide_simfunc.SimilarityFunctionFitter(
+                corrtimeaxis=timeaxis,
+                lagmin=-15.0,
+                lagmax=15.0,
+                functype="correlation",
+                peakfittype=peakfittype,
+                enforcethresh=False,
+            )
+            dummy, maxlag, maxval, dummy2, dummy3, dummy4, dummy5, dummy6 = fitter.fit(thefunc)
+            assert maxlag == pytest.approx(2.0, abs=1e-6), peakfittype
+            assert maxval == pytest.approx(theval, abs=1e-4), peakfittype
+
     def test_maxindex_noedge(self, sample_corrtimeaxis, sample_gaussian_corrfunc):
         """
         Test _maxindex_noedge method.
