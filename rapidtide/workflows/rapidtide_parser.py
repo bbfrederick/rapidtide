@@ -1412,7 +1412,7 @@ def _get_parser() -> Any:
         "--savelags",
         dest="savecorrtimes",
         action="store_true",
-        help="Save a table of lagtimes used.",
+        help="Save a table of lagtimes used, at any output level (always saved at 'max').",
         default=False,
     )
     output.add_argument(
@@ -2554,6 +2554,8 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
         args["nohistzero"] = True
 
     # output options
+    # --savelags shares its key with the output levels below; keep the user's request
+    usersavecorrtimes = args["savecorrtimes"]
     if args["outputlevel"] == "min":
         args["saveconfoundfiltered"] = False
         args["savegaussout"] = False
@@ -2612,6 +2614,7 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     else:
         print(f"illegal output level {args['outputlevel']}")
         sys.exit()
+    args["savecorrtimes"] = args["savecorrtimes"] or usersavecorrtimes
 
     # make the pass options dictionary
     args["passoptions"] = [
