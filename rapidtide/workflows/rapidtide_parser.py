@@ -51,6 +51,7 @@ DEFAULT_CORRMASK_THRESHPCT = 1.0
 DEFAULT_MUTUALINFO_SMOOTHINGTIME = 3.0
 DEFAULT_LAGMIN = -30.0
 DEFAULT_LAGMAX = 30.0
+DEFAULT_FIXDELAY_MARGIN = 10.0
 DEFAULT_SIGMAMAX = 1000.0
 DEFAULT_SIGMAMIN = 0.0
 DEFAULT_RESOLVEPASSES = 3
@@ -2048,6 +2049,41 @@ def _get_parser() -> Any:
     return parser
 
 
+def fixeddelaywindow(
+    initialdelayvalue: Any, margin: float = DEFAULT_FIXDELAY_MARGIN
+) -> Tuple[float, float]:
+    """
+    Find the lag search window for a --nodelayfit run.
+
+    The window must contain every fixed delay, since each voxel's similarity value is
+    read off the lag axis at its delay.
+
+    Parameters
+    ----------
+    initialdelayvalue : float or str
+        The --initialdelay value: a delay in seconds, or the name of a delay map.
+    margin : float, optional
+        Seconds added on each side of the delays. Default is DEFAULT_FIXDELAY_MARGIN.
+
+    Returns
+    -------
+    tuple of (float, float)
+        The lower and upper lag limits in seconds: the delay, or the range of the finite
+        delays in the map, widened by ``margin``. A map with no finite delays gives
+        (-margin, margin).
+    """
+    try:
+        lowdelay = highdelay = float(initialdelayvalue)
+    except ValueError:
+        thedelays = np.asarray(nib.load(initialdelayvalue).get_fdata())
+        thedelays = thedelays[np.isfinite(thedelays)]
+        if thedelays.size == 0:
+            lowdelay = highdelay = 0.0
+        else:
+            lowdelay, highdelay = float(np.min(thedelays)), float(np.max(thedelays))
+    return lowdelay - margin, highdelay + margin
+
+
 def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
     """
     Compile arguments for rapidtide workflow.
@@ -2205,6 +2241,13 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
         args["lagmin_nondefault"] = True
         args["lagmax_nondefault"] = True
 
+    # sort out initial delay options; a fixed delay sets the lag window, so this must come
+    # before lagmin and lagmax are taken from it
+    if args["fixdelay"]:
+        args["lag_extrema"] = fixeddelaywindow(args["initialdelayvalue"])
+    else:
+        args["initialdelayvalue"] = None
+
     args["lagmin"] = args["lag_extrema"][0]
     args["lagmax"] = args["lag_extrema"][1]
 
@@ -2230,19 +2273,6 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
         args["ampthresh"] = DEFAULT_AMPTHRESH
     else:
         args["ampthreshfromsig"] = False
-
-    # sort out initial delay options
-    if args["fixdelay"]:
-        try:
-            tempinitialdelayvalue = float(args["initialdelayvalue"])
-        except ValueError:
-            tempinitialdelayvalue = 0.0
-        args["lag_extrema"] = (
-            tempinitialdelayvalue - 10.0,
-            tempinitialdelayvalue + 10.0,
-        )
-    else:
-        args["initialdelayvalue"] = None
 
     if args["in_file"].endswith("txt") and args["realtr"] == "auto":
         raise ValueError(
