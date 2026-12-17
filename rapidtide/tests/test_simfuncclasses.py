@@ -25,6 +25,7 @@ SimilarityFunctionFitter, and FrequencyTracker classes.
 import numpy as np
 import pytest
 
+import rapidtide.correlate as tide_corr
 import rapidtide.filter as tide_filt
 import rapidtide.simFuncClasses as tide_simfunc
 
@@ -316,10 +317,60 @@ class TestMutualInformationator:
         assert globalmax >= 0
         assert mi.datavalid is True
 
+    # ============================================================================
+    # Correlator tests
+    # ============================================================================
 
-# ============================================================================
-# Correlator tests
-# ============================================================================
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {},
+            {"norm": False},
+            {"bins": 10},
+            {"bins": 40},
+            {"sigma": 1.0},
+            {"norm": False, "bins": 8},
+            {"madnorm": True},
+        ],
+    )
+    def test_reference_normalizes_to_one_with_itself(self, sample_filter, settings):
+        """setreftc computes its normalization with the settings run() uses (audit M15).
+
+        The reference's mutual information with itself was computed with the default
+        normalization, bin count and smoothing width, so whenever the instance used others
+        the factor did not scale the reference's own peak to 1.
+        """
+        rng = np.random.default_rng(1)
+        Fs = 2.0
+        t = np.arange(600) / Fs
+        reftc = np.zeros_like(t)
+        for freq, phase in zip(rng.uniform(0.01, 0.2, 30), rng.uniform(0.0, 2.0 * np.pi, 30)):
+            reftc += np.sin(2.0 * np.pi * freq * t + phase)
+
+        mi = tide_simfunc.MutualInformationator(
+            Fs=Fs, ncprefilter=sample_filter, lagmininpts=20, lagmaxinpts=20, **settings
+        )
+        mi.setreftc(reftc)
+        thesimfunc, thetimeaxis, maxindex = mi.run(reftc)
+
+        assert np.max(thesimfunc) == pytest.approx(1.0, abs=1e-10)
+        assert thetimeaxis[np.argmax(thesimfunc)] == pytest.approx(0.0, abs=1e-10)
+
+        # the factor is the inverse of the unnormalized peak computed with these settings
+        rawpeak = np.max(
+            tide_corr.cross_mutual_info(
+                mi.prepreftc,
+                mi.prepreftc,
+                norm=mi.norm,
+                negsteps=20,
+                possteps=20,
+                madnorm=mi.madnorm,
+                Fs=Fs,
+                sigma=mi.sigma,
+                bins=mi.bins,
+            )
+        )
+        assert mi.getnormfac() == pytest.approx(1.0 / rawpeak, rel=1e-10)
 
 
 class TestCorrelator:

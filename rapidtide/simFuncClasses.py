@@ -450,6 +450,58 @@ class MutualInformationator(SimilarityFunctionator):
         """
         self.bins = bins
 
+    def _crossmutualinfo(
+        self,
+        thetc: NDArray,
+        negsteps: int = -1,
+        possteps: int = -1,
+        locs: NDArray | None = None,
+        returnaxis: bool = False,
+    ) -> NDArray | tuple[NDArray, NDArray, int]:
+        """
+        Compute the cross mutual information of a prepared time course with the reference.
+
+        Every call uses the instance's normalization, MAD normalization, bin count and
+        smoothing width, so the reference's mutual information with itself (from which
+        `setreftc` derives the normalization factor) is on the same scale as the
+        similarity functions that `run` computes.
+
+        Parameters
+        ----------
+        thetc : NDArray
+            Prepared time course to compare with the prepared reference time course.
+        negsteps : int, optional
+            Number of negative lag steps to calculate; -1 means all of them. Default is -1.
+        possteps : int, optional
+            Number of positive lag steps to calculate; -1 means all of them. Default is -1.
+        locs : NDArray or None, optional
+            Lag locations at which to calculate the mutual information. If None, use the
+            full range set by `negsteps` and `possteps`. Default is None.
+        returnaxis : bool, optional
+            If True, also return the lag axis and the index of zero lag. Default is False.
+
+        Returns
+        -------
+        NDArray or tuple of (NDArray, NDArray, int)
+            The mutual information values, or, if `returnaxis` is True, the lag axis, the
+            values and the index of zero lag, as returned by
+            `tide_corr.cross_mutual_info`.
+        """
+        return tide_corr.cross_mutual_info(
+            thetc,
+            self.prepreftc,
+            norm=self.norm,
+            negsteps=negsteps,
+            possteps=possteps,
+            locs=locs,
+            madnorm=self.madnorm,
+            returnaxis=returnaxis,
+            fast=True,
+            Fs=self.Fs,
+            sigma=self.sigma,
+            bins=self.bins,
+        )
+
     def setreftc(self, reftc: NDArray, offset: float = 0.0) -> None:
         """
         Set reference time course and compute cross-mutual information.
@@ -488,11 +540,9 @@ class MutualInformationator(SimilarityFunctionator):
         self.reftc = reftc + 0.0
         self.prepreftc = self.preptc(self.reftc, isreftc=True)
 
-        self.timeaxis, self.automi, self.similarityfuncorigin = tide_corr.cross_mutual_info(
+        # use the same settings as run(), so the reference's peak with itself normalizes to 1
+        self.timeaxis, self.automi, self.similarityfuncorigin = self._crossmutualinfo(
             self.prepreftc,
-            self.prepreftc,
-            Fs=self.Fs,
-            fast=True,
             negsteps=self.lagmininpts,
             possteps=self.lagmaxinpts,
             returnaxis=True,
@@ -611,34 +661,20 @@ class MutualInformationator(SimilarityFunctionator):
 
         # now calculate the similarity function
         if trim:
-            retvals = tide_corr.cross_mutual_info(
+            retvals = self._crossmutualinfo(
                 self.preptesttc,
-                self.prepreftc,
-                norm=self.norm,
                 negsteps=self.lagmininpts,
                 possteps=self.lagmaxinpts,
                 locs=locs,
-                madnorm=self.madnorm,
                 returnaxis=gettimeaxis,
-                fast=True,
-                Fs=self.Fs,
-                sigma=self.sigma,
-                bins=self.bins,
             )
         else:
-            retvals = tide_corr.cross_mutual_info(
+            retvals = self._crossmutualinfo(
                 self.preptesttc,
-                self.prepreftc,
-                norm=self.norm,
                 negsteps=-1,
                 possteps=-1,
                 locs=locs,
-                madnorm=self.madnorm,
                 returnaxis=gettimeaxis,
-                fast=True,
-                Fs=self.Fs,
-                sigma=self.sigma,
-                bins=self.bins,
             )
         if gettimeaxis:
             self.timeaxis, self.thesimfunc, self.similarityfuncorigin = (
