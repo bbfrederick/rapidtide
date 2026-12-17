@@ -28,8 +28,8 @@ import numpy as np
 
 import rapidtide.io as tide_io
 import rapidtide.util as tide_util
-import rapidtide.zarrio as tide_zarrio
 import rapidtide.workflows.parser_funcs as pf
+import rapidtide.zarrio as tide_zarrio
 
 
 # Create a sentinel.
@@ -1479,12 +1479,12 @@ def _get_parser() -> Any:
         "--nprocs",
         dest="nprocs",
         action="store",
-        type=int,
+        type=lambda x: pf.is_int(parser, x, absminval=1, allowauto=False),
         metavar="NPROCS",
         help=(
             "Use NPROCS worker processes for multiprocessing. "
-            "Setting NPROCS to less than 1 sets the number of "
-            "worker processes to n_cpus (unless --reservecpu is used)."
+            "Set NPROCS to -1 to use n_cpus worker processes "
+            "(n_cpus - 1 if --reservecpu is used).  Default is 1."
         ),
         default=1,
     )
@@ -1502,7 +1502,7 @@ def _get_parser() -> Any:
         "--mklthreads",
         dest="mklthreads",
         action="store",
-        type=lambda x: pf.is_int(parser, x, minval=1),
+        type=lambda x: pf.is_int(parser, x, absminval=1, allowauto=False),
         metavar="MKLTHREADS",
         help=(
             "If mkl library is installed, use no more than MKLTHREADS worker "
