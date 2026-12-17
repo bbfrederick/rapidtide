@@ -40,7 +40,9 @@ class _StopAfterAlign(Exception):
     """Raised by the patched alignvoxels to end refineRegressor early."""
 
 
-def _makerefiner(ampthresh: float = 0.3, offsettime: float = 0.0) -> Any:
+def _makerefiner(
+    ampthresh: float = 0.3, offsettime: float = 0.0, lagmaskside: str = "both"
+) -> Any:
     """Build a small, non-shared-memory RegressorRefiner.
 
     Parameters
@@ -49,6 +51,9 @@ def _makerefiner(ampthresh: float = 0.3, offsettime: float = 0.0) -> Any:
         Construction-time amplitude threshold. Default: 0.3
     offsettime : float, optional
         Construction-time offset time in seconds. Default: 0.0
+    lagmaskside : str, optional
+        Which side of offsettime lags may fall on: "upper", "lower" or "both".
+        Default: "both"
 
     Returns
     -------
@@ -70,6 +75,7 @@ def _makerefiner(ampthresh: float = 0.3, offsettime: float = 0.0) -> Any:
         sharedmem=False,
         offsettime=offsettime,
         ampthresh=ampthresh,
+        lagmaskside=lagmaskside,
         lagminthresh=0.25,
         lagmaxthresh=3.0,
         LGR=MagicMock(),
@@ -271,6 +277,40 @@ def refineregressor_pushes_current_thresholds(debug: bool = False) -> None:
         refiner.cleanup()
 
 
+def makemask_honours_lagmaskside(debug: bool = False) -> None:
+    """--refineupperlag and --refinelowerlag must restrict the refine mask (audit M1).
+
+    The refiner used to drop lagmaskside and always built a two-sided mask.  With
+    offsettime 2.5 s the lags (1.0 to 4.0 s) sit symmetrically around it, so the
+    upper mask takes only lags above 2.75 s, the lower only lags below 2.25 s, and
+    both together make the two-sided mask.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Print mask sizes. Default: False
+
+    Returns
+    -------
+    None
+    """
+    lagstrengths, lagtimes, lagsigma, fitmask = _makelagmaps()
+    themasks = {}
+    for theside in ("both", "upper", "lower"):
+        refiner = _makerefiner(ampthresh=0.3, offsettime=2.5, lagmaskside=theside)
+        try:
+            refiner.makemask(lagstrengths, lagtimes, lagsigma, fitmask)
+            themasks[theside] = refiner.getrefinemask() > 0
+        finally:
+            refiner.cleanup()
+        if debug:
+            print(f"{theside}: {themasks[theside].sum()} voxels")
+    assert np.any(themasks["upper"]) and np.any(themasks["lower"])
+    assert np.all(lagtimes[themasks["upper"]] > 2.75)
+    assert np.all(lagtimes[themasks["lower"]] < 2.25)
+    np.testing.assert_array_equal(themasks["both"], themasks["upper"] | themasks["lower"])
+
+
 def test_refineregressor_thresholds(debug: bool = False) -> None:
     """Run all refiner threshold regression tests.
 
@@ -286,6 +326,7 @@ def test_refineregressor_thresholds(debug: bool = False) -> None:
     setthresholds_updates_makemask(debug=debug)
     setthresholds_updates_alignvoxels(debug=debug)
     refineregressor_pushes_current_thresholds(debug=debug)
+    makemask_honours_lagmaskside(debug=debug)
 
 
 if __name__ == "__main__":
