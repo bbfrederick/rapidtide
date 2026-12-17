@@ -370,6 +370,34 @@ def setautosyncoffset(optiondict: dict[str, Any], synctime: float) -> None:
         optiondict[thekey] = synctime
 
 
+def makepseudodata(meanvalue: NDArray, movingsignal: NDArray, validvoxels: NDArray) -> NDArray:
+    """
+    Build the simulated input data written as the pseudofile output.
+
+    The pseudofile is each voxel's mean plus the sLFO signal removed from it.  The
+    mean is taken from this run's data, already in memory, never reread from the
+    desc-mean_map output: that map is only written later in the run, so rereading it
+    either fails in a fresh output folder or picks up a previous run's map.
+
+    Parameters
+    ----------
+    meanvalue : NDArray
+        Voxelwise mean of the input data over the full native space, any shape with
+        one value per spatial location.
+    movingsignal : NDArray
+        The sLFO signal removed from each valid voxel, shape (numvalidvoxels,
+        numtimepoints).
+    validvoxels : NDArray
+        Indices of the valid voxels within the flattened native space.
+
+    Returns
+    -------
+    NDArray
+        The pseudofile data, shape (numvalidvoxels, numtimepoints).
+    """
+    return np.ravel(meanvalue)[validvoxels, None] + movingsignal
+
+
 def rapidtide_main(argparsingfunc: Any) -> None:
     """
     Process fMRI data to perform spatially localized signal-to-noise ratio (sLFO) analysis.
@@ -4090,29 +4118,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
 
                 # save a pseudofile if we're going to
                 if optiondict["makepseudofile"]:
-                    print("reading mean image")
-                    if theinputdata.filetype == "zarr":
-                        # The mean map is written later; use the full-space mean
-                        # already in memory rather than rereading a stale output.
-                        mean = meanvalue.reshape(nativespaceshape)
-                        mean_header = theinputdata.copyheader(numtimepoints=1)
-                    else:
-                        meanfile = f"{outputname}_desc-mean_map.nii.gz"
-                        (
-                            mean_input,
-                            mean,
-                            mean_header,
-                            mean_dims,
-                            mean_sizes,
-                        ) = tide_io.readfromnifti(meanfile)
-                    if not tide_io.checkspacematch(theheader, mean_header):
-                        raise ValueError("mean dimensions do not match fmri dimensions")
-                    if optiondict["debug"]:
-                        print(f"{mean.shape=}")
-                    mean_spacebytime = mean.reshape((numspatiallocs))
-                    if optiondict["debug"]:
-                        print(f"{mean_spacebytime.shape=}")
-                    pseudofile = mean_spacebytime[validvoxels, None] + movingsignal[:, :]
+                    pseudofile = makepseudodata(meanvalue, movingsignal, validvoxels)
                     maplist.append((pseudofile, "pseudofile", "bold", None, None))
 
         # save maps in the current output list

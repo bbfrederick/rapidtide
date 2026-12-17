@@ -771,6 +771,36 @@ def gethistprops_location_tests(debug: bool = False) -> None:
     np.testing.assert_allclose(rightloc, 7.05, atol=1e-9)
 
 
+def permute_phase_preserves_length_mean_and_spectrum_tests(debug: bool = False) -> None:
+    """
+    A phase-randomized surrogate must match its input in length, mean and amplitude
+    spectrum, for odd as well as even lengths.  An odd length used to come back one
+    sample short, which made the null correlator exit; the DC and Nyquist terms were
+    also randomized, which changed the mean and total power.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    rng = np.random.RandomState(5)
+    for thelen in (258, 259):
+        x = rng.randn(thelen) + 3.0
+        np.random.seed(thelen)
+        xp = tide_stats.permute_phase(x)
+        if debug:
+            print(f"{thelen=}: {len(xp)=}, mean {x.mean():.4f} -> {xp.mean():.4f}")
+        assert xp.shape == x.shape
+        assert np.isrealobj(xp)
+        np.testing.assert_allclose(xp.mean(), x.mean(), rtol=1e-10)
+        np.testing.assert_allclose(np.sum(xp**2), np.sum(x**2), rtol=1e-10)
+        np.testing.assert_allclose(
+            np.abs(np.fft.rfft(xp)), np.abs(np.fft.rfft(x)), rtol=1e-8, atol=1e-8
+        )
+        # and it really is a different series
+        assert not np.allclose(xp, x)
+
+
 def test_stats(debug=False, displayplots=False):
     """
     Verify stats.
@@ -794,6 +824,7 @@ def test_stats(debug=False, displayplots=False):
     makehistogram_binsize_tests(debug=debug)
     makeandsavehistogram_tests(debug=debug)
     gethistprops_location_tests(debug=debug)
+    permute_phase_preserves_length_mean_and_spectrum_tests(debug=debug)
 
 
 if __name__ == "__main__":
