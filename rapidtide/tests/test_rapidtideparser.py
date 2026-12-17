@@ -1014,6 +1014,39 @@ def test_nirs_keeps_the_users_preservefiltering(local=False):
     assert args["lagminthresh"] == 0.1
 
 
+def test_nolimitoutput_saves_everything(local=False):
+    """
+    --nolimitoutput sets outputlevel to "max", but without marking it as set, so the
+    "auto" resolution reset it to the default unless a preset had already marked it
+    (audit M13).
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    exroot = _resolve_examples_path(local)
+    regfile = f"{exroot}/sub-RAPIDTIDETEST_desc-oversampledmovingregressor_timeseries.json:pass3"
+    for theargs in (
+        ["--nolimitoutput"],
+        ["--nolimitoutput", "--outputlevel", "min"],
+        ["--delaymapping", "--nolimitoutput"],
+        ["--denoising", "--nolimitoutput"],
+        ["--CVR", "--regressor", regfile, "--nolimitoutput"],
+        ["--globalpreselect", "--nolimitoutput"],
+    ):
+        args, dummy = _run_parser(theargs, local=local)
+        assert not args["limitoutput"], theargs
+        assert args["outputlevel"] == "max", theargs
+
+    # without it, the level is the default, or the user's or preset's
+    args, dummy = _run_parser([], local=local)
+    assert args["limitoutput"]
+    assert args["outputlevel"] == rp.DEFAULT_OUTPUTLEVEL
+    args, dummy = _run_parser(["--outputlevel", "min"], local=local)
+    assert args["outputlevel"] == "min"
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -1039,3 +1072,4 @@ if __name__ == "__main__":
     test_nodelayfit_sets_the_lag_window(local=True)
     test_presets_keep_the_users_denoising_and_filter_choices(local=True)
     test_nirs_keeps_the_users_preservefiltering(local=True)
+    test_nolimitoutput_saves_everything(local=True)

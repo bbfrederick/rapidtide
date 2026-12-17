@@ -2587,9 +2587,10 @@ def process_args(inputargs: Optional[Any] = None) -> Tuple[Any, object]:
                 args[thekey] = theval
                 args[f"{thekey}_nondefault"] = True
 
-    # process limitoutput
+    # process limitoutput; mark the level as set, or the "auto" resolution below resets it
     if not args["limitoutput"]:
         args["outputlevel"] = "max"
+        args["outputlevel_nondefault"] = True
 
     # resolve remaining "auto" defaults to their original values
     pf.setifnotset(args, "refineoffset", True)
