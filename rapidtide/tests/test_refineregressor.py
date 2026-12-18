@@ -21,6 +21,7 @@ import tempfile
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 
 import rapidtide.miscmath as tide_math
 
@@ -1283,7 +1284,13 @@ def test_dorefine_partial_mask(debug=False):
 
 def test_dorefine_bipolar(debug=False):
     """
-    Test bipolar mode flips negative lag strengths.
+    Anticorrelated voxels add to the refined regressor under every weighting (audit M18).
+
+    rapidtide runs prenorm and then dorefine. prenorm's weighting already carries the
+    sign of each voxel's correlation, and dorefine used to flip the negative voxels a
+    second time under --bipolar, so with the default weighting they were subtracted from
+    the regressor instead of added to it. Here the anticorrelated voxels outnumber the
+    others, so a double flip inverts the regressor outright.
 
     Parameters
     ----------
@@ -1291,47 +1298,67 @@ def test_dorefine_bipolar(debug=False):
         Enable diagnostic output for the test.
     """
     rng = np.random.RandomState(42)
-    nvoxels = 20
+    npositive, nnegative = 8, 12
+    nvoxels = npositive + nnegative
     ntimepoints = 100
 
     signal = _make_broadband_signal(ntimepoints, seed=0)
-    shiftedtcs = np.tile(signal, (nvoxels, 1)) + 0.05 * rng.randn(nvoxels, ntimepoints)
-    # Invert the timecourses of voxels that will have negative lagstrengths,
-    # simulating anti-correlated voxels
-    shiftedtcs[10:, :] *= -1.0
+    signal = signal / np.std(signal)
+    rawtcs = np.tile(signal, (nvoxels, 1)) + 0.05 * rng.randn(nvoxels, ntimepoints)
+    # the anticorrelated voxels see the signal inverted, and a bipolar fit says so
+    rawtcs[npositive:, :] *= -1.0
+    lagstrengths = np.ones(nvoxels) * 0.8
+    lagstrengths[npositive:] = -0.8
+    R2vals = lagstrengths**2
+    lagtimes = np.ones(nvoxels) * 2.0
     refinemask = np.ones(nvoxels)
     weights = np.ones((nvoxels, ntimepoints))
-    lagstrengths = np.ones(nvoxels) * 0.8
-    lagstrengths[10:] = -0.8  # half have negative correlation
-    lagtimes = np.ones(nvoxels) * 2.0
 
     mock_prefilter = MagicMock()
     mock_prefilter.apply = MagicMock(side_effect=lambda freq, data: data)
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        outputname = os.path.join(tmpdir, "test_refine")
-        volumetotal, outputdata = dorefine(
-            shiftedtcs,
-            refinemask,
-            weights,
-            mock_prefilter,
-            fmritr=2.0,
-            passnum=1,
-            lagstrengths=lagstrengths,
-            lagtimes=lagtimes,
-            refinetype="unweighted_average",
-            fmrifreq=0.5,
-            outputname=outputname,
-            bipolar=True,
-        )
-
-    assert volumetotal == nvoxels
-    # With bipolar, the inverted voxels get flipped back, so average should match signal
-    corr = np.corrcoef(outputdata, signal)[0, 1]
-    assert corr > 0.9
-
-    if debug:
-        print(f"bipolar corr: {corr:.4f}")
+    # every weighting scales each voxel by its own magnitude, so the result is the
+    # signal at that scale
+    expectedscale = {"None": 1.0, "NIRS": 1.0, "R": 0.8, "R2": 0.64}
+    for refineweighting, thescale in expectedscale.items():
+        for refinetype in ("unweighted_average", "pca"):
+            shiftedtcs = rawtcs.copy()
+            prenorm(
+                shiftedtcs,
+                refinemask,
+                lagtimes,
+                5.0,
+                lagstrengths,
+                R2vals,
+                "None",
+                refineweighting,
+            )
+            with tempfile.TemporaryDirectory() as tmpdir:
+                volumetotal, outputdata = dorefine(
+                    shiftedtcs,
+                    refinemask,
+                    weights,
+                    mock_prefilter,
+                    fmritr=2.0,
+                    passnum=1,
+                    lagstrengths=lagstrengths,
+                    lagtimes=lagtimes,
+                    refinetype=refinetype,
+                    fmrifreq=0.5,
+                    outputname=os.path.join(tmpdir, "test_refine"),
+                )
+            corr = np.corrcoef(outputdata, signal)[0, 1]
+            if debug:
+                print(
+                    f"{refineweighting} {refinetype}: corr {corr:.4f}, "
+                    f"scale {np.std(outputdata):.4f}"
+                )
+            assert volumetotal == nvoxels
+            assert corr > 0.99, (refineweighting, refinetype, corr)
+            assert np.std(outputdata) == pytest.approx(thescale, rel=0.02), (
+                refineweighting,
+                refinetype,
+            )
 
 
 def test_dorefine_cleanrefined(debug=False):

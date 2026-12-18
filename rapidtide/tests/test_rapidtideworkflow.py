@@ -1815,6 +1815,76 @@ def test_the_pass_one_null_fit_uses_the_similarity_metric(
     assert thefunctypes == [thefunctype]
 
 
+# ==================== --bipolar refinement keeps anticorrelated voxels ====================
+
+
+def test_bipolar_refinement_adds_anticorrelated_voxels(tmp_path) -> None:
+    """With --bipolar, anticorrelated voxels add to the refined regressor (audit M18).
+
+    The refinement weighting already carries each voxel's sign, and the refiner used to
+    flip the negative voxels a second time, so they were subtracted. Here two thirds of
+    the voxels see the signal inverted, so a double flip turns the pass 2 regressor
+    upside down. Every voxel has zero delay, so --lagminthresh 0 lets them all into the
+    refine mask.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Directory for the synthetic dataset and the outputs.
+    """
+    thexsize, theysize, thenumslices, thetimepoints, thetr = 6, 6, 2, 200, 1.5
+    thesignal = _makelfo(thetimepoints, 1.0 / thetr, seed=3)
+    thesignal /= np.std(thesignal)
+    therng = np.random.RandomState(1)
+    thedata = np.zeros((thexsize, theysize, thenumslices, thetimepoints), dtype=np.float32)
+    thesigns = np.where(np.arange(thexsize * theysize * thenumslices) % 3 == 0, 1.0, -1.0)
+    for theindex, (thex, they, thez) in enumerate(np.ndindex(thexsize, theysize, thenumslices)):
+        thedata[thex, they, thez, :] = (
+            100.0 + 5.0 * thesigns[theindex] * thesignal + therng.normal(0.0, 0.5, thetimepoints)
+        )
+    thefmri = _savevolume(str(tmp_path / "bipolar.nii.gz"), thedata, thetr=thetr)
+    themask = _savevolume(
+        str(tmp_path / "full.nii.gz"),
+        np.ones((thexsize, theysize, thenumslices), dtype=np.float32),
+    )
+    theregressor = str(tmp_path / "signal")
+    tide_io.writebidstsv(
+        theregressor, thesignal, 1.0 / thetr, starttime=0.0, columns=["signal"], append=False
+    )
+
+    theoutputroot = str(tmp_path / "bipolarrun")
+    run_rapidtide(
+        [
+            thefmri,
+            theoutputroot,
+            "--passes",
+            "2",
+            "--nprocs",
+            "1",
+            "--nodenoise",
+            "--numnull",
+            "0",
+            "--bipolar",
+            "--lagminthresh",
+            "0.0",
+            "--corrmask",
+            themask,
+            "--regressor",
+            f"{theregressor}.json",
+        ]
+    )
+
+    dummy, dummy2, thecolumns, theregressors, dummy3, dummy4, dummy5 = tide_io.readbidstsv(
+        f"{theoutputroot}_desc-movingregressor_timeseries"
+    )
+    thepass1 = theregressors[thecolumns.index("pass1")]
+    thepass2 = theregressors[thecolumns.index("pass2")]
+    # pass 1 is the supplied signal, band-pass filtered
+    assert np.corrcoef(thepass1, thesignal)[0, 1] > 0.9
+    # pass 2 is refined from the voxels, two thirds of them anticorrelated
+    assert np.corrcoef(thepass2, thepass1)[0, 1] > 0.95
+
+
 # ==================== --bipolar significance uses the correlation's magnitude ====================
 
 

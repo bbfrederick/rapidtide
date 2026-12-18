@@ -608,7 +608,10 @@ def prenorm(
         Normalization method to use: 'mean', 'var', 'std', or 'invlag'.
         If any other value is provided, unit normalization is applied.
     refineweighting : str
-        Weighting method to use: 'R', 'R2', or other (default weighting based on lagstrengths).
+        Weighting method to use: 'R' (the signed correlation), 'R2' (the squared
+        correlation, with the correlation's sign), or anything else (the sign of the
+        correlation alone). Every weighting flips anticorrelated voxels, so they add to
+        the refined regressor instead of cancelling it.
     debug : bool, optional
         If True, print debug information about input shapes and intermediate values.
 
@@ -656,10 +659,13 @@ def prenorm(
 
     normfac = np.where(thedivisor != 0.0, 1.0 / thedivisor, 0.0)
 
+    # every weighting carries the sign of the voxel's correlation, so anticorrelated
+    # voxels (which only a bipolar fit finds) are flipped here, once, before they are
+    # combined - dorefine does not flip them again
     if refineweighting == "R":
         thisweight = lagstrengths
     elif refineweighting == "R2":
-        thisweight = R2vals
+        thisweight = np.where(lagstrengths < 0.0, -1.0, 1.0) * R2vals
     else:
         thisweight = np.where(lagstrengths > 0.0, 1.0, -1.0)
     # multiply out of place - "R" and "R2" alias the caller's arrays, and an in-place
@@ -764,7 +770,6 @@ def dorefine(
     dispersioncalc_step: float = 0.0,
     windowfunc: str = "hamming",
     cleanrefined: bool = False,
-    bipolar: bool = False,
     debug: bool = False,
     rt_floattype: DTypeLike = np.float64,
 ) -> tuple[int, NDArray]:
@@ -816,8 +821,6 @@ def dorefine(
         Window function for correlation normalization (default is "hamming").
     cleanrefined : bool, optional
         If True, remove linearly fitted discard data from refined output (default is False).
-    bipolar : bool, optional
-        If True, flip sign of negative lag strengths (default is False).
     debug : bool, optional
         If True, print debug information (default is False).
     rt_floattype : DTypeLike, optional
@@ -862,11 +865,8 @@ def dorefine(
     inputshape = np.shape(shiftedtcs)
     validlist = np.where(refinemask > 0)[0]
     volumetotal = len(validlist)
+    # anticorrelated voxels were already flipped by prenorm's weighting
     refinevoxels = shiftedtcs[validlist, :]
-    if bipolar:
-        for thevoxel in range(len(validlist)):
-            if lagstrengths[validlist][thevoxel] < 0.0:
-                refinevoxels[thevoxel, :] *= -1.0
     refineweights = weights[validlist]
     weightsum = np.sum(refineweights, axis=0) / volumetotal
     averagedata = np.sum(refinevoxels, axis=0) / volumetotal

@@ -839,7 +839,6 @@ class RegressorRefiner:
             dispersioncalc_step=self.dispersioncalc_step,
             windowfunc=self.windowfunc,
             cleanrefined=self.cleanrefined,
-            bipolar=self.bipolar,
             rt_floattype=self.rt_floattype,
         )
         if voxelsprocessed_rr == 0:
