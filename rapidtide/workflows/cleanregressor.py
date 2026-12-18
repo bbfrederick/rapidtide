@@ -364,7 +364,8 @@ def cleanregressor(
     lagmaxinpts : Any
         Maximum lag in samples for autocorrelation calculation.
     theFitter : Any
-        Fitter object for fitting autocorrelation data.
+        Fitter object for fitting autocorrelation data. The autocorrelation is always fit
+        as a correlation; the fitter's function type is restored afterwards.
     theCorrelator : Any
         Correlator object for computing cross-correlations.
     lagmin : Any
@@ -512,23 +513,29 @@ def cleanregressor(
             trim=False,
         )
         theFitter.setcorrtimeaxis(accheckcorrscale)
-        (
-            dummy,
-            dummy,
-            dummy,
-            acwidth,
-            dummy,
-            dummy,
-            dummy,
-            dummy,
-        ) = tide_simfuncfit.onesimfuncfit(
-            thexcorr,
-            theFitter,
-            despeckle_thresh=despeckle_thresh,
-            lthreshval=lthreshval,
-            fixdelay=fixdelay,
-            rt_floattype=rt_floattype,
-        )
+        # this is an autocorrelation, so fit it as one whatever the similarity metric is
+        savedfunctype = theFitter.functype
+        theFitter.setfunctype("correlation")
+        try:
+            (
+                dummy,
+                dummy,
+                dummy,
+                acwidth,
+                dummy,
+                dummy,
+                dummy,
+                dummy,
+            ) = tide_simfuncfit.onesimfuncfit(
+                thexcorr,
+                theFitter,
+                despeckle_thresh=despeckle_thresh,
+                lthreshval=lthreshval,
+                fixdelay=fixdelay,
+                rt_floattype=rt_floattype,
+            )
+        finally:
+            theFitter.setfunctype(savedfunctype)
         tide_io.writebidstsv(
             f"{outputname}_desc-autocorr_timeseries",
             thexcorr,

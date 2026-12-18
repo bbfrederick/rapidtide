@@ -923,6 +923,28 @@ class Correlator(SimilarityFunctionator):
             return self.thesimfunc, self.timeaxis, self.theglobalmax
 
 
+def fitterfunctype(similaritymetric: str) -> str:
+    """Return the function type a SimilarityFunctionFitter needs for a similarity metric.
+
+    Mutual information and hybrid runs fit their own kind of function. Everything else,
+    riptide included, computes its similarity functions (and its null functions) by
+    correlation, so its fitter fits correlations.
+
+    Parameters
+    ----------
+    similaritymetric : str
+        The --similaritymetric value: "correlation", "mutualinfo", "hybrid" or "riptide".
+
+    Returns
+    -------
+    str
+        "mutualinfo", "hybrid" or "correlation".
+    """
+    if similaritymetric in ("mutualinfo", "hybrid"):
+        return similaritymetric
+    return "correlation"
+
+
 class SimilarityFunctionFitter:
     corrtimeaxis = None
     FML_NOERROR = np.uint32(0x0000)
@@ -1029,7 +1051,8 @@ class SimilarityFunctionFitter:
             Amount by which the magnitude of a correlation can exceed 1.0 (in a case with
             almost no noise) and not be flagged as an error. Default is 1e-6.
         functype : str, optional
-            Type of function to fit. Either "correlation" or "mutualinfo". Default is "correlation".
+            Type of function to fit: "correlation", "mutualinfo" or "hybrid" (a correlation
+            fit started from mutual information peaks). Default is "correlation".
         peakfittype : str, optional
             Type of peak fit to use. Default is "gauss".
 
@@ -1058,7 +1081,7 @@ class SimilarityFunctionFitter:
         self.lthreshval = lthreshval + 0.0
         self.uthreshval = uthreshval + 0.0
         self.debug = debug
-        if functype == "correlation" or functype == "mutualinfo":
+        if functype in ("correlation", "mutualinfo", "hybrid"):
             self.functype = functype
         else:
             print("illegal functype")

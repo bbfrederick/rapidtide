@@ -19,6 +19,7 @@
 from unittest.mock import patch
 
 import numpy as np
+import scipy.stats as sps
 
 import rapidtide.stats as tide_stats
 
@@ -801,6 +802,72 @@ def permute_phase_preserves_length_mean_and_spectrum_tests(debug: bool = False) 
         assert not np.allclose(xp, x)
 
 
+def gaussian_null_fits_give_gaussian_thresholds_tests(debug: bool = False) -> None:
+    """A Gaussian null fit is read as a Gaussian, not as Johnson SB parameters (audit M17).
+
+    fitgausspdf, used for mutual information nulls, returns (height, centre, width,
+    zeroterm), but getfracvalsfromfit read every fit as Johnson SB (a, b, loc, scale),
+    so the zero term became the scale and the mutual information thresholds came out
+    NaN or meaningless.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    rng = np.random.default_rng(0)
+    thepcts = np.array([0.95, 0.99, 0.995, 0.999])
+
+    # a hand-built Gaussian fit reads back as exactly that Gaussian
+    thegaussfit = np.array([0.3, 0.13, 0.015, 0.0])
+    assert np.allclose(
+        tide_stats.getfracvalsfromfit(thegaussfit, thepcts),
+        sps.norm(loc=0.13, scale=0.015).ppf(thepcts),
+    )
+    # the fitted width may come back negative from the least squares fit
+    thenegwidth = np.array([0.3, 0.13, -0.015, 0.0])
+    assert np.allclose(
+        tide_stats.getfracvalsfromfit(thenegwidth, thepcts),
+        tide_stats.getfracvalsfromfit(thegaussfit, thepcts),
+    )
+    # a Johnson SB fit still reads back as Johnson SB
+    thejsbfit = np.array([1.45, 1.73, -0.03, 0.89, 0.0])
+    assert np.allclose(
+        tide_stats.getfracvalsfromfit(thejsbfit, thepcts),
+        sps.johnsonsb(1.45, 1.73, -0.03, 0.89).ppf(thepcts),
+    )
+    # anything else is refused
+    for thebadfit in (np.zeros(3), np.zeros(6)):
+        try:
+            tide_stats.getfracvalsfromfit(thebadfit, thepcts)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"a fit with {len(thebadfit)} values was accepted")
+
+    # end to end: Gaussian mutual information nulls give thresholds near the data's
+    thenulls = rng.normal(0.13, 0.015, 3000)
+    pcts_data, pcts_fit, thefit = tide_stats.sigFromDistributionData(
+        thenulls, 101, thepcts, similaritymetric="mutualinfo"
+    )
+    pcts_fit = np.asarray(pcts_fit, dtype=float)
+    if debug:
+        print(f"mutualinfo nulls: {thefit=}, {pcts_data=}, {pcts_fit=}")
+    assert len(thefit) == 4
+    assert np.all(np.isfinite(pcts_fit))
+    assert np.all(np.diff(pcts_fit) > 0.0)
+    assert np.allclose(pcts_fit, pcts_data, atol=0.01)
+    # and the p value for a given value inverts the same Gaussian
+    therval = float(pcts_fit[1])
+    theneglogp = tide_stats.neglog10pfromr(therval, thefit, initialize=True, neglogpmax=4.0)
+    assert np.isclose(theneglogp, 2.0, atol=0.01)
+    # makepmask uses the same distribution
+    themask = tide_stats.makepmask(
+        np.array([pcts_fit[0] - 0.001, pcts_fit[0] + 0.001]), 0.05, thefit
+    )
+    assert list(themask) == [0, 1]
+
+
 def twotail_thresholds_are_on_the_magnitude_tests(debug: bool = False) -> None:
     """Two tailed (bipolar) thresholds are percentiles of the magnitude (audit M19).
 
@@ -868,6 +935,7 @@ def test_stats(debug=False, displayplots=False):
     gethistprops_location_tests(debug=debug)
     permute_phase_preserves_length_mean_and_spectrum_tests(debug=debug)
     twotail_thresholds_are_on_the_magnitude_tests(debug=debug)
+    gaussian_null_fits_give_gaussian_thresholds_tests(debug=debug)
 
 
 if __name__ == "__main__":
