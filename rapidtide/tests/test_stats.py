@@ -868,6 +868,48 @@ def gaussian_null_fits_give_gaussian_thresholds_tests(debug: bool = False) -> No
     assert list(themask) == [0, 1]
 
 
+def twotail_thresholds_are_on_the_magnitude_tests(debug: bool = False) -> None:
+    """Two tailed (bipolar) thresholds are percentiles of the magnitude (audit M19).
+
+    The fit only ever sees the positive values, so it is a fit of the magnitude already;
+    moving each percentile to 1 - p/2 on top of that put the fitted thresholds too high.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    rng = np.random.default_rng(0)
+    thepcts = np.array([0.95, 0.99, 0.995, 0.999])
+    # signed peaks from a bipolar fit, with magnitudes drawn from a known distribution
+    thenulls = rng.choice([-1.0, 1.0], 20000) * rng.beta(4, 12, 20000)
+    thetruth = np.quantile(np.fabs(thenulls), thepcts)
+
+    pcts_data, pcts_fit, thefit = tide_stats.sigFromDistributionData(
+        thenulls, 101, thepcts, twotail=True
+    )
+    pcts_fit = np.asarray(pcts_fit, dtype=float)
+    if debug:
+        print(f"twotail: {thetruth=}, {pcts_data=}, {pcts_fit=}")
+    assert np.allclose(pcts_data, thetruth, atol=0.005)
+    assert np.allclose(pcts_fit, thetruth, atol=0.01)
+
+    # a two tailed test of signed values is the one tailed test of their magnitudes
+    absdata, absfit, absparams = tide_stats.sigFromDistributionData(
+        np.fabs(thenulls), 101, thepcts, twotail=False
+    )
+    assert np.allclose(pcts_data, absdata)
+    assert np.allclose(pcts_fit, np.asarray(absfit, dtype=float))
+    assert np.allclose(thefit, absparams)
+
+    # the negative tail alone must not be what decides: flip every sign and nothing moves
+    flipdata, flipfit, dummy = tide_stats.sigFromDistributionData(
+        -thenulls, 101, thepcts, twotail=True
+    )
+    assert np.allclose(pcts_data, flipdata)
+    assert np.allclose(pcts_fit, np.asarray(flipfit, dtype=float))
+
+
 def test_stats(debug=False, displayplots=False):
     """
     Verify stats.
@@ -892,6 +934,7 @@ def test_stats(debug=False, displayplots=False):
     makeandsavehistogram_tests(debug=debug)
     gethistprops_location_tests(debug=debug)
     permute_phase_preserves_length_mean_and_spectrum_tests(debug=debug)
+    twotail_thresholds_are_on_the_magnitude_tests(debug=debug)
     gaussian_null_fits_give_gaussian_thresholds_tests(debug=debug)
 
 
