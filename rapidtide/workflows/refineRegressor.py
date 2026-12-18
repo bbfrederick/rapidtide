@@ -816,7 +816,7 @@ class RegressorRefiner:
         ) = tide_refineRegressorFuncs.dorefine(
             self.paddedshiftedtcs,
             self.refinemask,
-            self.weights,
+            self.paddedweights,
             theprefilter,
             fmritr,
             thepass,

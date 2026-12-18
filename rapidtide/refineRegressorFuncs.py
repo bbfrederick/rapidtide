@@ -742,6 +742,47 @@ def calcdispersion(
     return binnedtcs, freqs, specmag, specphase
 
 
+def weightedmean(timecourses: NDArray, weights: NDArray, fallback: NDArray) -> NDArray:
+    """
+    Average timecourses sample by sample, weighting each sample by its weight.
+
+    Weights are clipped to [0, 1] first, since the timeshift weights ring slightly
+    outside that range.  Each output sample is then a convex combination of the voxel
+    samples, so it cannot be inflated by a small weight sum.  Samples where every
+    weight is zero take the fallback value instead.
+
+    Parameters
+    ----------
+    timecourses : NDArray
+        Array of shape (n_voxels, n_timepoints) holding the timecourses to average.
+    weights : NDArray
+        Array of the same shape as `timecourses`, giving each sample's weight (1 where
+        the sample is real data, 0 where it is padding).
+    fallback : NDArray
+        Array of shape (n_timepoints,) used where every weight is zero, normally the
+        unweighted mean.
+
+    Returns
+    -------
+    NDArray
+        The weighted mean, shape (n_timepoints,).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> tcs = np.array([[1.0, 2.0, 5.0], [3.0, 4.0, 7.0]])
+    >>> wts = np.array([[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
+    >>> weightedmean(tcs, wts, np.mean(tcs, axis=0))
+    array([2., 4., 6.])
+    """
+    clippedweights = np.clip(weights, 0.0, 1.0)
+    weightsum = np.sum(clippedweights, axis=0)
+    weightedsum = np.sum(clippedweights * timecourses, axis=0)
+    return np.where(
+        weightsum > 0.0, weightedsum / np.where(weightsum > 0.0, weightsum, 1.0), fallback
+    )
+
+
 def dorefine(
     shiftedtcs: NDArray,
     refinemask: NDArray,
@@ -778,7 +819,9 @@ def dorefine(
     refinemask : ndarray
         Boolean mask indicating which voxels to include in refinement.
     weights : ndarray
-        Array of shape (n_voxels, n_timepoints) containing weights for each voxel.
+        Array of the same shape as `shiftedtcs` containing each voxel's timeshift weights
+        (1 where the shifted timecourse holds real data, tapering to 0 in the padding).
+        Padded timecourses need the padded weights.
     theprefilter : Any
         Pre-filter object with an `apply` method to filter the data.
     fmritr : float
@@ -791,6 +834,8 @@ def dorefine(
         Array of lag times for each voxel.
     refinetype : str
         Type of refinement to perform: 'ica', 'pca', 'weighted_average', or 'unweighted_average'.
+        'weighted_average' weights each voxel's samples by its timeshift weights (see
+        `weightedmean`), so reflected padding counts only where no voxel has real data.
     fmrifreq : float
         fMRI frequency in Hz.
     outputname : str
@@ -822,6 +867,11 @@ def dorefine(
         - `volumetotal`: int, total number of voxels included in refinement.
         - `outputdata`: ndarray, refined timecourse of shape (n_timepoints,).
 
+    Raises
+    ------
+    ValueError
+        If `weights` and `shiftedtcs` do not have the same shape.
+
     Notes
     -----
     - The function supports multiple refinement methods: ICA, PCA, weighted average, and
@@ -850,12 +900,15 @@ def dorefine(
     """
     # now generate the refined timecourse(s)
     inputshape = np.shape(shiftedtcs)
+    if np.shape(weights) != inputshape:
+        raise ValueError(
+            f"weights shape {np.shape(weights)} does not match timecourse shape {inputshape}"
+        )
     validlist = np.where(refinemask > 0)[0]
     volumetotal = len(validlist)
     # anticorrelated voxels were already flipped by prenorm's weighting
     refinevoxels = shiftedtcs[validlist, :]
     refineweights = weights[validlist]
-    weightsum = np.sum(refineweights, axis=0) / volumetotal
     averagedata = np.sum(refinevoxels, axis=0) / volumetotal
     if dodispersioncalc:
         LGR.info("splitting regressors by time lag for phase delay estimation")
@@ -946,7 +999,7 @@ def dorefine(
             outputdata = -1.0 * pcadata
     elif refinetype == "weighted_average":
         LGR.info("performing weighted averaging refinement")
-        outputdata = np.nan_to_num(averagedata / weightsum)
+        outputdata = weightedmean(refinevoxels, refineweights, averagedata)
     else:
         LGR.info("performing unweighted averaging refinement")
         outputdata = averagedata
