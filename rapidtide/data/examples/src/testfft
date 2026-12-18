@@ -17,7 +17,6 @@ do
             --brainmask sub-RAPIDTIDETEST_brainmask.nii.gz \
             --whitemattermask sub-RAPIDTIDETEST_synthseg.nii.gz:SSEG_WHITE \
             --csfmask sub-RAPIDTIDETEST_synthseg.nii.gz:SSEG_CSF \
-            --cleanrefined \
             --nofitfilt \
             sub-RAPIDTIDETEST.nii.gz \
             ../dst/sub-RAPIDTIDETEST_${RUN}_${EFFORT}

@@ -1759,17 +1759,6 @@ def _get_parser() -> Any:
         default=False,
     )
     experimental.add_argument(
-        "--cleanrefined",
-        dest="cleanrefined",
-        action="store_true",
-        help=(
-            "Perform additional processing on refined "
-            "regressor to remove spurious "
-            "components."
-        ),
-        default=False,
-    )
-    experimental.add_argument(
         "--donotfilterinputdata",
         dest="filterinputdata",
         action="store_false",

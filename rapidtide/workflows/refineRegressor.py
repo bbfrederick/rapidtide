@@ -55,7 +55,6 @@ class RegressorRefiner:
         lagminthresh: float = 0.25,
         lagmaxthresh: float = 3.0,
         sigmathresh: float = 1000.0,
-        cleanrefined: bool = False,
         bipolar: bool = False,
         fixdelay: bool = False,
         includemask: Optional[Any] = None,
@@ -126,8 +125,6 @@ class RegressorRefiner:
             Maximum lag threshold for correlation analysis (default is 3.0).
         sigmathresh : float, optional
             Significance threshold for statistical tests (default is 1000.0).
-        cleanrefined : bool, optional
-            Whether to apply refined cleaning steps (default is False).
         bipolar : bool, optional
             Whether to use bipolar filtering (default is False).
         fixdelay : bool, optional
@@ -220,7 +217,6 @@ class RegressorRefiner:
         ...     lagminthresh=0.3,
         ...     lagmaxthresh=2.0,
         ...     sigmathresh=500.0,
-        ...     cleanrefined=True,
         ...     bipolar=False,
         ...     fixdelay=False,
         ...     includemask=None,
@@ -269,7 +265,6 @@ class RegressorRefiner:
         self.lagminthresh = lagminthresh
         self.lagmaxthresh = lagmaxthresh
         self.sigmathresh = sigmathresh
-        self.cleanrefined = cleanrefined
         self.bipolar = bipolar
         self.fixdelay = fixdelay
         self.LGR = LGR
@@ -541,7 +536,6 @@ class RegressorRefiner:
             lagminthresh=self.lagminthresh,
             lagmaxthresh=self.lagmaxthresh,
             sigmathresh=self.sigmathresh,
-            cleanrefined=self.cleanrefined,
             bipolar=self.bipolar,
             includemask=self.includemask,
             excludemask=self.excludemask,
@@ -838,7 +832,6 @@ class RegressorRefiner:
             dispersioncalc_upper=self.dispersioncalc_upper,
             dispersioncalc_step=self.dispersioncalc_step,
             windowfunc=self.windowfunc,
-            cleanrefined=self.cleanrefined,
             rt_floattype=self.rt_floattype,
         )
         if voxelsprocessed_rr == 0:

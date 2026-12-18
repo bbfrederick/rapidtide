@@ -2102,7 +2102,6 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             lagminthresh=optiondict["lagminthresh"],
             lagmaxthresh=optiondict["lagmaxthresh"],
             sigmathresh=optiondict["sigmathresh"],
-            cleanrefined=optiondict["cleanrefined"],
             bipolar=optiondict["bipolar"],
             fixdelay=optiondict["fixdelay"],
             dodispersioncalc=optiondict["dodispersioncalc"],

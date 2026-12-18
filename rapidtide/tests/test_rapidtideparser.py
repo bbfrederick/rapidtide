@@ -1047,6 +1047,25 @@ def test_nolimitoutput_saves_everything(local=False):
     assert args["outputlevel"] == "min"
 
 
+def test_cleanrefined_is_gone(local=False):
+    """
+    --cleanrefined refined every voxel in the location mask and "cleaned" against the
+    never-shifted rows, so it ignored the refine thresholds and removed nothing (audit M20).
+    Done as designed it regressed the LFO signal itself out of the refined regressor, and
+    removing only what the rejected voxels have beyond the probe signal was no net gain, so
+    the option is removed: it must now be refused, and no cleanrefined key may remain.
+
+    Parameters
+    ----------
+    local : bool
+        Use the local mode of the test harness.
+    """
+    with pytest.raises(SystemExit):
+        _run_parser(["--cleanrefined"], local=local)
+    args, dummy = _run_parser(local=local)
+    assert "cleanrefined" not in args
+
+
 if __name__ == "__main__":
     test_rapidtideparser(debug=True, local=True)
     test_auto_defaults(local=True)
@@ -1068,6 +1087,7 @@ if __name__ == "__main__":
     test_padtype_reaches_rapidtides_prefilter(local=True)
     test_slicetimes_needs_nifti_input(local=True)
     test_disablecontainermemfix_is_gone(local=True)
+    test_cleanrefined_is_gone(local=True)
     test_thread_counts_take_negative_values(local=True)
     test_nodelayfit_sets_the_lag_window(local=True)
     test_presets_keep_the_users_denoising_and_filter_choices(local=True)
