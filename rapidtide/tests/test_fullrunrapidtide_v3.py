@@ -87,7 +87,6 @@ def test_fullrunrapidtide_v3(debug=False, local=False, displayplots=False):
         ),
     ]
     #    "--psdfilter",
-    #    "--cleanrefined",
     run_rapidtide(inputargs)
 
     inputargs = [

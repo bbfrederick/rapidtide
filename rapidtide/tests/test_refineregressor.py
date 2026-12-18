@@ -746,55 +746,6 @@ def test_makerefinemask_negative_ampthresh(debug=False):
         print(f"negative ampthresh volumetotal={volumetotal}")
 
 
-def test_makerefinemask_cleanrefined(debug=False):
-    """
-    When cleanrefined=True, shiftmask should be locationmask instead of refinemask.
-
-    Parameters
-    ----------
-    debug : bool, optional
-        Enable diagnostic output for the test.
-    """
-    shape = (5, 5, 5)
-    lagstrengths = np.ones(shape) * 0.8
-    lagtimes = np.ones(shape) * 2.0
-    lagsigma = np.ones(shape) * 1.0
-    lagmask = np.ones(shape)
-    # Make a few voxels fail amp threshold
-    lagstrengths[0, 0, 0] = 0.1
-
-    vol_clean, mask_clean, _, _, _, _, _ = makerefinemask(
-        lagstrengths,
-        lagtimes,
-        lagsigma,
-        lagmask,
-        ampthresh=0.3,
-        lagminthresh=0.5,
-        lagmaxthresh=5.0,
-        cleanrefined=True,
-    )
-
-    vol_noclean, mask_noclean, _, _, _, _, _ = makerefinemask(
-        lagstrengths,
-        lagtimes,
-        lagsigma,
-        lagmask,
-        ampthresh=0.3,
-        lagminthresh=0.5,
-        lagmaxthresh=5.0,
-        cleanrefined=False,
-    )
-
-    # cleanrefined uses locationmask (more voxels) vs refinemask
-    assert vol_clean >= vol_noclean
-
-    if debug:
-        print(f"clean={vol_clean}, noclean={vol_noclean}")
-
-
-# ==================== prenorm ====================
-
-
 def test_prenorm_mean(debug=False):
     """
     Test mean normalization.
@@ -1359,58 +1310,6 @@ def test_dorefine_bipolar(debug=False):
                 refineweighting,
                 refinetype,
             )
-
-
-def test_dorefine_cleanrefined(debug=False):
-    """
-    Test cleanrefined mode removes discard data via regression.
-
-    Parameters
-    ----------
-    debug : bool, optional
-        Enable diagnostic output for the test.
-    """
-    rng = np.random.RandomState(42)
-    nvoxels = 20
-    ntimepoints = 100
-
-    signal = _make_broadband_signal(ntimepoints, seed=0)
-    shiftedtcs = np.tile(signal, (nvoxels, 1)) + 0.1 * rng.randn(nvoxels, ntimepoints)
-    refinemask = np.zeros(nvoxels)
-    refinemask[:15] = 1  # 15 in mask, 5 discarded
-    weights = np.ones((nvoxels, ntimepoints))
-    lagstrengths = np.ones(nvoxels) * 0.8
-    lagtimes = np.ones(nvoxels) * 2.0
-
-    mock_prefilter = MagicMock()
-    mock_prefilter.apply = MagicMock(side_effect=lambda freq, data: data)
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        outputname = os.path.join(tmpdir, "test_refine")
-        volumetotal, outputdata = dorefine(
-            shiftedtcs,
-            refinemask,
-            weights,
-            mock_prefilter,
-            fmritr=2.0,
-            passnum=1,
-            lagstrengths=lagstrengths,
-            lagtimes=lagtimes,
-            refinetype="unweighted_average",
-            fmrifreq=0.5,
-            outputname=outputname,
-            cleanrefined=True,
-        )
-
-    assert volumetotal == 15
-    assert len(outputdata) == ntimepoints
-    assert np.all(np.isfinite(outputdata))
-
-    if debug:
-        print("test_dorefine_cleanrefined passed")
-
-
-# ==================== alignvoxels ====================
 
 
 def test_alignvoxels_single_proc(debug=False):
@@ -2297,7 +2196,6 @@ def test_refineRegressorFuncs(debug=False):
     test_makerefinemask_excludemask(debug=debug)
     test_makerefinemask_fixdelay(debug=debug)
     test_makerefinemask_negative_ampthresh(debug=debug)
-    test_makerefinemask_cleanrefined(debug=debug)
     test_prenorm_mean(debug=debug)
     test_prenorm_var(debug=debug)
     test_prenorm_std(debug=debug)
@@ -2312,7 +2210,6 @@ def test_refineRegressorFuncs(debug=False):
     test_dorefine_ica(debug=debug)
     test_dorefine_partial_mask(debug=debug)
     test_dorefine_bipolar(debug=debug)
-    test_dorefine_cleanrefined(debug=debug)
     test_alignvoxels_single_proc(debug=debug)
     test_alignvoxels_partial_mask(debug=debug)
     test_alignvoxels_debug_reporting(debug=debug)

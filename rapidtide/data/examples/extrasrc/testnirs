@@ -33,7 +33,6 @@
 	-r -5,5 \
 	-N 0 \
         --nofitfilt \
-        --cleanrefined \
         --nirs \
 	--multiproc  \
 	--refinepasses=3 \

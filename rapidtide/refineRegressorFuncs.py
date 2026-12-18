@@ -376,7 +376,6 @@ def makerefinemask(
     lagminthresh: float = 0.5,
     lagmaxthresh: float = 5.0,
     sigmathresh: float = 100,
-    cleanrefined: bool = False,
     bipolar: bool = False,
     includemask: NDArray | None = None,
     excludemask: NDArray | None = None,
@@ -416,9 +415,6 @@ def makerefinemask(
         Upper limit of absolute lag values to consider for inclusion. Default is 5.0.
     sigmathresh : float, optional
         Upper limit of lag peak width (in seconds) for inclusion. Default is 100.
-    cleanrefined : bool, optional
-        If True, uses the full location mask for refinement; otherwise, uses the refined mask.
-        Default is False.
     bipolar : bool, optional
         If True, considers both positive and negative correlation peaks. Default is False.
     includemask : ndarray, optional
@@ -554,11 +550,7 @@ def makerefinemask(
             )
         return 0, None, locationfails, ampfails, lagfails, sigmafails, 0
 
-    if cleanrefined:
-        shiftmask = locationmask
-    else:
-        shiftmask = refinemask
-    volumetotal = np.sum(shiftmask)
+    volumetotal = np.sum(refinemask)
     LGR.info(
         f"{int(volumetotal)} voxels will be used for refinement:"
         + f"\n	{locationfails} locationfails"
@@ -570,7 +562,7 @@ def makerefinemask(
     if numinmask is None:
         numinmask = 0
 
-    return volumetotal, shiftmask, locationfails, ampfails, lagfails, sigmafails, numinmask
+    return volumetotal, refinemask, locationfails, ampfails, lagfails, sigmafails, numinmask
 
 
 def prenorm(
@@ -769,7 +761,6 @@ def dorefine(
     dispersioncalc_upper: float = 0.0,
     dispersioncalc_step: float = 0.0,
     windowfunc: str = "hamming",
-    cleanrefined: bool = False,
     debug: bool = False,
     rt_floattype: DTypeLike = np.float64,
 ) -> tuple[int, NDArray]:
@@ -778,7 +769,7 @@ def dorefine(
 
     This function applies a refinement process to a set of timecourses based on a mask and
     weights. It supports multiple refinement techniques including ICA, PCA, and averaging,
-    and can optionally perform dispersion calculation and cleaning of refined data.
+    and can optionally perform a dispersion calculation.
 
     Parameters
     ----------
@@ -819,8 +810,6 @@ def dorefine(
         Step size for dispersion calculation lag range (default is 0.0).
     windowfunc : str, optional
         Window function for correlation normalization (default is "hamming").
-    cleanrefined : bool, optional
-        If True, remove linearly fitted discard data from refined output (default is False).
     debug : bool, optional
         If True, print debug information (default is False).
     rt_floattype : DTypeLike, optional
@@ -837,8 +826,6 @@ def dorefine(
     -----
     - The function supports multiple refinement methods: ICA, PCA, weighted average, and
       unweighted average.
-    - If `cleanrefined` is True, a linear regression is performed to remove discard data
-      from the refined output.
     - If `dodispersioncalc` is True, dispersion calculation is performed across lag ranges
       and outputs are saved to files with the prefix `outputname`.
 
@@ -870,12 +857,6 @@ def dorefine(
     refineweights = weights[validlist]
     weightsum = np.sum(refineweights, axis=0) / volumetotal
     averagedata = np.sum(refinevoxels, axis=0) / volumetotal
-    if cleanrefined:
-        invalidlist = np.where((1 - refinemask) > 0)[0]
-        discardvoxels = shiftedtcs[invalidlist]
-        discardweights = weights[invalidlist]
-        discardweightsum = np.sum(discardweights, axis=0) / volumetotal
-        averagediscard = np.sum(discardvoxels, axis=0) / volumetotal
     if dodispersioncalc:
         LGR.info("splitting regressors by time lag for phase delay estimation")
         dispersioncalcout, freqs, dispersioncalcspecmag, dispersioncalcspecphase = calcdispersion(
@@ -969,13 +950,6 @@ def dorefine(
     else:
         LGR.info("performing unweighted averaging refinement")
         outputdata = averagedata
-
-    if cleanrefined:
-        thefit, R2 = tide_fit.mlregress(averagediscard, averagedata)
-
-        fitcoff = thefit[0, 1]
-        datatoremove = (fitcoff * averagediscard).astype(rt_floattype)
-        outputdata -= datatoremove
 
     # garbage collect
     uncollected = gc.collect()
