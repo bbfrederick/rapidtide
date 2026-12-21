@@ -44,6 +44,7 @@ from rapidtide.workflows.rapidtide import (
     echocancel,
     getregressorstarttime,
     makepseudodata,
+    maketemporalmasks,
     regressortimeaxis,
     setautosyncoffset,
     setpassoptions,
@@ -1955,6 +1956,192 @@ def test_bipolar_significance_counts_anticorrelated_voxels(tmp_path) -> None:
     assert theoptions["p_lt_0p050_pass1_fitthresh"] == pytest.approx(
         theoptions["p_lt_0p050_pass1_thresh.txt"], abs=0.02
     )
+
+
+# ==================== temporal masks ====================
+
+
+def _writetext(thepath, thelines: list[str]) -> str:
+    """Write lines to a text file and return its path.
+
+    Parameters
+    ----------
+    thepath : pathlib.Path
+        Where to write the file.
+    thelines : list of str
+        The lines to write.
+
+    Returns
+    -------
+    str
+        The file's path.
+    """
+    thepath.write_text("\n".join(thelines) + "\n")
+    return str(thepath)
+
+
+@pytest.mark.unit
+def test_maketemporalmasks_without_files_returns_none():
+    """No mask files means no temporal masking at all."""
+    thex = np.arange(10) * 2.0
+    assert maketemporalmasks(None, None, thex, np.arange(37) * 0.5) == (None, None)
+
+
+@pytest.mark.unit
+def test_maketemporalmasks_builds_an_exclude_only_mask_on_the_fmri_axes(tmp_path):
+    """An exclude-only mask zeroes its epoch on both the TR and the oversampled axis."""
+    thex = np.arange(20) * 2.0
+    theosx = np.arange(77) * 0.5
+    theexclude = _writetext(tmp_path / "exclude.txt", ["10.0 9.0"])
+
+    tmask_y, tmaskos_y = maketemporalmasks(None, theexclude, thex, theosx)
+
+    assert tmask_y.shape == thex.shape
+    assert tmaskos_y.shape == theosx.shape
+    np.testing.assert_array_equal(tmask_y[5:10], 0.0)
+    np.testing.assert_array_equal(np.delete(tmask_y, range(5, 10)), 1.0)
+    # the oversampled mask follows the TR mask, with no spline over- or undershoot
+    np.testing.assert_allclose(tmaskos_y, np.interp(theosx, thex, tmask_y))
+    assert np.all((tmaskos_y >= 0.0) & (tmaskos_y <= 1.0))
+
+
+@pytest.mark.unit
+def test_maketemporalmasks_combines_include_and_exclude(tmp_path):
+    """A point is used only if it is in an include epoch and in no exclude epoch."""
+    thex = np.arange(20) * 2.0
+    theinclude = _writetext(tmp_path / "include.txt", ["4.0 21.0"])
+    theexclude = _writetext(tmp_path / "exclude.txt", ["10.0 5.0"])
+
+    tmask_y, dummy = maketemporalmasks(theinclude, theexclude, thex, np.arange(77) * 0.5)
+
+    theexpected = np.zeros(20)
+    theexpected[2:13] = 1.0
+    theexpected[5:8] = 0.0
+    np.testing.assert_array_equal(tmask_y, theexpected)
+
+
+@pytest.mark.unit
+def test_maketemporalmasks_takes_one_value_per_fmri_timepoint(tmp_path):
+    """A per-timepoint mask file has one value per TR, whatever the regressor's rate."""
+    thex = np.arange(20) * 2.0
+    thevalues = ["1"] * 20
+    thevalues[3] = "0"
+    theinclude = _writetext(tmp_path / "pertr.txt", thevalues)
+
+    tmask_y, dummy = maketemporalmasks(theinclude, None, thex, np.arange(77) * 0.5)
+    assert tmask_y[3] == 0.0
+    assert np.sum(tmask_y) == 19.0
+
+    with pytest.raises(ValueError):
+        maketemporalmasks(theinclude, None, np.arange(25) * 2.0, np.arange(97) * 0.5)
+
+
+def _readmovingregressors(theoutputroot: str) -> dict:
+    """Read the probe regressor used in each pass, on the fMRI time axis.
+
+    Parameters
+    ----------
+    theoutputroot : str
+        The run's output root.
+
+    Returns
+    -------
+    dict
+        The regressors, keyed by column name (pass1, pass2, ...).
+    """
+    dummy, dummy2, thecolumns, thedata, dummy3, dummy4, dummy5 = tide_io.readbidstsv(
+        f"{theoutputroot}_desc-movingregressor_timeseries.json"
+    )
+    return {thename: thedata[i] for i, thename in enumerate(thecolumns)}
+
+
+def test_an_exclude_only_temporal_mask_applies_to_refined_regressors(thetinydataset, tmp_path):
+    """--texcludemask alone must blank its epoch in the refined regressors too.
+
+    The refiner used to apply the temporal mask only when --tincludemask was given, so
+    an exclude-only mask shaped pass 1 and was then silently dropped.
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    tmp_path : pathlib.Path
+        Directory for the mask file.
+    """
+    theexclude = _writetext(tmp_path / "exclude.txt", ["30.0 30.0"])
+    theoutputroot = _runtiny(
+        thetinydataset,
+        "texcludeonly",
+        [
+            "--numnull",
+            "0",
+            "--passes",
+            "2",
+            "--corrmask",
+            thetinydataset["fullmask"],
+            "--texcludemask",
+            theexclude,
+        ],
+    )
+
+    theregressors = _readmovingregressors(theoutputroot)
+    thetimes = np.arange(len(theregressors["pass1"])) * thetinydataset["tr"]
+    theexcluded = (thetimes >= 30.0) & (thetimes < 60.0)
+    for thepass in ["pass1", "pass2"]:
+        # masked points are flat (zero before normalization), the rest still vary
+        assert np.ptp(theregressors[thepass][theexcluded]) < 1e-5
+        assert np.ptp(theregressors[thepass][~theexcluded]) > 1.0
+
+
+def test_a_temporal_mask_works_with_an_external_regressor_at_another_rate(
+    thetinydataset, tmp_path
+):
+    """A temporal mask must line up with the fMRI data when the regressor is not at 1/TR.
+
+    The mask used to be built on the regressor's own time axis and multiplied into the
+    fMRI-rate regressors, which crashed on a shape mismatch (or, for a per-timepoint
+    file, refused a file with one value per TR).
+
+    Parameters
+    ----------
+    thetinydataset : dict
+        Paths to the small synthetic dataset, masks, and output directory.
+    tmp_path : pathlib.Path
+        Directory for the regressor and mask files.
+    """
+    theregressorfreq = 10.0
+    thetimes = np.arange(int(100 * thetinydataset["tr"] * theregressorfreq)) / theregressorfreq
+    theregressor = tmp_path / "regressor.txt"
+    np.savetxt(theregressor, np.sin(2.0 * np.pi * 0.05 * thetimes))
+    thevalues = ["1"] * 100
+    for i in range(20, 40):
+        thevalues[i] = "0"
+    theinclude = _writetext(tmp_path / "pertr.txt", thevalues)
+
+    theoutputroot = _runtiny(
+        thetinydataset,
+        "tmaskexternal",
+        [
+            "--numnull",
+            "0",
+            "--passes",
+            "2",
+            "--corrmask",
+            thetinydataset["fullmask"],
+            "--regressor",
+            str(theregressor),
+            "--regressorfreq",
+            str(theregressorfreq),
+            "--tincludemask",
+            theinclude,
+        ],
+    )
+
+    theregressors = _readmovingregressors(theoutputroot)
+    for thepass in ["pass1", "pass2"]:
+        assert len(theregressors[thepass]) == 100
+        assert np.ptp(theregressors[thepass][20:40]) < 1e-5
+        assert np.ptp(np.delete(theregressors[thepass], range(20, 40))) > 1.0
 
 
 # ==================== confound regression in the final sLFO filter ====================

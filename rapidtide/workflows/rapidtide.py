@@ -443,6 +443,57 @@ def toacquisitiontime(lagtimes: NDArray, sliceoffsets: Optional[NDArray]) -> NDA
     return lagtimes + sliceoffsets
 
 
+def maketemporalmasks(
+    includename: Optional[str],
+    excludename: Optional[str],
+    fmri_x: NDArray,
+    os_fmri_x: NDArray,
+) -> Tuple[Optional[NDArray], Optional[NDArray]]:
+    """
+    Build the temporal mask on the fMRI time axis and on the oversampled axis.
+
+    The mask multiplies the resampled probe regressors, which live on the fMRI time
+    axis (``fmri_x``) and the oversampled fMRI axis (``os_fmri_x``), so it is built on
+    those axes, never on the input regressor's own sampling, which can differ from the
+    TR.  A per-timepoint mask file therefore has one value per fMRI timepoint.
+
+    Parameters
+    ----------
+    includename : str or None
+        File naming the epochs to include (``--tincludemask``), or None.
+    excludename : str or None
+        File naming the epochs to exclude (``--texcludemask``), or None.
+    fmri_x : NDArray
+        Time of each fMRI timepoint, in seconds.
+    os_fmri_x : NDArray
+        Time of each point on the oversampled fMRI axis, in seconds.
+
+    Returns
+    -------
+    tmask_y : NDArray or None
+        Binary mask on ``fmri_x`` (1 where the point is used), or None if neither file
+        was given.
+    tmaskos_y : NDArray or None
+        The mask linearly interpolated onto ``os_fmri_x`` (values in [0, 1]), or None if
+        neither file was given.
+
+    Raises
+    ------
+    ValueError
+        If a per-timepoint mask file does not have one value per fMRI timepoint.
+    """
+    if includename is None and excludename is None:
+        return None, None
+    tmask_y = np.ones(len(fmri_x), dtype=np.float64)
+    if includename is not None:
+        tmask_y *= tide_mask.maketmask(includename, fmri_x, np.zeros(len(fmri_x)))
+    if excludename is not None:
+        tmask_y *= 1.0 - tide_mask.maketmask(excludename, fmri_x, np.zeros(len(fmri_x)))
+    tmask_y = np.where(tmask_y == 0.0, 0.0, 1.0)
+    tmaskos_y = np.interp(os_fmri_x, fmri_x, tmask_y)
+    return tmask_y, tmaskos_y
+
+
 def makepseudodata(meanvalue: NDArray, movingsignal: NDArray, validvoxels: NDArray) -> NDArray:
     """
     Build the simulated input data written as the pseudofile output.
@@ -1714,41 +1765,22 @@ def rapidtide_main(argparsingfunc: Any) -> None:
     # save the factor used to normalize the input regressor
     optiondict["initialmovingregressornormfac"] = np.std(resampnonosref_y)
 
-    # prepare the temporal masks
-    if optiondict["tincludemaskname"] is not None:
-        print("creating temporal include mask")
-        includetmask_y = tide_mask.maketmask(
-            optiondict["tincludemaskname"], reference_x, reference_y.astype(rt_floattype) + 0.0
-        )
-    else:
-        includetmask_y = np.ones_like(reference_x)
-    if optiondict["texcludemaskname"] is not None:
-        print("creating temporal exclude mask")
-        excludetmask_y = (
-            -1.0
-            * tide_mask.maketmask(
-                optiondict["texcludemaskname"], reference_x, reference_y.astype(rt_floattype) + 0.0
-            )
-            + 1.0
-        )
-    else:
-        excludetmask_y = np.ones_like(reference_x)
-    tmask_y = includetmask_y * excludetmask_y
-    tmask_y = np.where(tmask_y == 0.0, 0.0, 1.0)
-    if optiondict["debug"]:
-        print("after posterizing temporal mask")
-        print(tmask_y)
-    if (optiondict["tincludemaskname"] is not None) or (
-        optiondict["texcludemaskname"] is not None
-    ):
-        tmaskos_y = tide_resample.doresample(
-            reference_x, tmask_y, os_fmri_x, method=optiondict["interptype"]
-        )
+    # prepare the temporal masks, on the time axes of the regressors they multiply
+    tmask_y, tmaskos_y = maketemporalmasks(
+        optiondict["tincludemaskname"],
+        optiondict["texcludemaskname"],
+        initial_fmri_x,
+        os_fmri_x,
+    )
+    if tmask_y is not None:
+        if optiondict["debug"]:
+            print("after posterizing temporal mask")
+            print(tmask_y)
         # bidsify
         tide_io.writebidstsv(
             f"{outputname}_desc-temporalmask_timeseries",
             tmask_y,
-            1.0 / oversamptr,
+            fmrifreq,
             starttime=0.0,
             columns=["initial"],
             extraheaderinfo={"Description": "The temporal mask used on the probe regressor"},
@@ -1760,8 +1792,6 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         resampref_y *= tmaskos_y
         thefit, R2val = tide_fit.mlregress(tmaskos_y, resampref_y)
         resampref_y -= thefit[0, 1] * tmaskos_y
-    else:
-        tmaskos_y = None
 
     # construct refine temporal masks here
     optiondict["windowedrefinemasks"] = None
@@ -2182,7 +2212,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             maxpasses=optiondict["maxpasses"],
             convergencethresh=optiondict["convergencethresh"],
             interptype=optiondict["interptype"],
-            usetmask=(optiondict["tincludemaskname"] is not None),
+            usetmask=(tmask_y is not None),
             tmask_y=tmask_y,
             tmaskos_y=tmaskos_y,
             fastresamplerpadtime=optiondict["fastresamplerpadtime"],

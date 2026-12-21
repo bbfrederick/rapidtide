@@ -174,11 +174,12 @@ class RegressorRefiner:
         interptype : str, optional
             Interpolation type for resampling ("univariate", "multivariate") (default is "univariate").
         usetmask : bool, optional
-            Whether to use temporal mask (default is False).
+            Whether to apply the temporal mask (include, exclude, or both) to each refined
+            regressor (default is False).
         tmask_y : Optional[Any], optional
-            Temporal mask for y-axis (default is None).
+            Temporal mask on the fMRI time axis, one value per timepoint (default is None).
         tmaskos_y : Optional[Any], optional
-            Oversampled temporal mask for y-axis (default is None).
+            Temporal mask on the oversampled fMRI time axis (default is None).
         fastresamplerpadtime : float, optional
             Padding time for fast resampling (default is 45.0).
         prewhitenregressor : bool, optional
