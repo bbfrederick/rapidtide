@@ -24,7 +24,50 @@ from rapidtide.resample import doresample
 from rapidtide.tests.utils import mse
 
 
-def test_doresample(debug=False):
+def paddedsplineorigin(debug: bool = False) -> None:
+    """
+    Check that padding does not shift the output of any interpolation method.
+
+    The spline methods build their coefficients from the padded vector, so the
+    evaluation origin must be the first padded time point, not the first
+    original one (audit M25).
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    rng = np.random.default_rng(0)
+    tr = 0.5
+    timeaxis = np.arange(0.0, 400.0) * tr + 3.0
+    freqs = rng.uniform(0.01, 0.15, 30)
+    phases = rng.uniform(0.0, 2.0 * np.pi, 30)
+    inputsignal = np.sum(
+        np.sin(2.0 * np.pi * freqs[:, None] * timeaxis[None, :] + phases[:, None]), axis=0
+    )
+    shift = 2.25
+    truth = np.sum(
+        np.sin(2.0 * np.pi * freqs[:, None] * (timeaxis[None, :] - shift) + phases[:, None]),
+        axis=0,
+    )
+    valid = slice(40, -40)
+    for method in ["cubic", "quadratic", "univariate"]:
+        for padlen in [0, 20]:
+            identity = doresample(timeaxis, inputsignal, timeaxis, method=method, padlen=padlen)
+            shifted = doresample(
+                timeaxis, inputsignal, timeaxis - shift, method=method, padlen=padlen
+            )
+            if debug:
+                print(
+                    f"{method=}, {padlen=}: identity maxerr "
+                    f"{np.max(np.fabs(identity - inputsignal)):.2e}, shifted maxerr "
+                    f"{np.max(np.fabs(shifted[valid] - truth[valid])):.2e}"
+                )
+            np.testing.assert_allclose(identity, inputsignal, atol=1e-6)
+            np.testing.assert_allclose(shifted[valid], truth[valid], atol=0.05)
+
+
+def test_doresample(debug: bool = False) -> None:
     """
     Verify doresample.
 
@@ -92,6 +135,8 @@ def test_doresample(debug=False):
     if debug:
         plt.legend(legend)
         plt.show()
+
+    paddedsplineorigin(debug=debug)
 
 
 if __name__ == "__main__":

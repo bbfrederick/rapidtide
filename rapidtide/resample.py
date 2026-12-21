@@ -653,8 +653,12 @@ def doresample(
     Returns
     -------
     ndarray
-        Resampled y-values at coordinates specified by `new_x`. If an invalid
-        interpolation method is specified, returns None.
+        Resampled y-values at coordinates specified by `new_x`.
+
+    Raises
+    ------
+    ValueError
+        If `method` is not one of the supported interpolation methods.
 
     Notes
     -----
@@ -703,19 +707,15 @@ def doresample(
         aafilter.setfreqs(0.0, 0.0, 0.95 * aafilterfreq, aafilterfreq)
         pad_y = aafilter.apply(init_freq, pad_y)
 
+    # the spline coefficients come from the padded vector, so evaluate them from its origin
     if method == "cubic":
         cj = signal.cspline1d(pad_y)
-        # return tide_filt.unpadvec(
-        #   np.float64(signal.cspline1d_eval(cj, new_x, dx=(orig_x[1] - orig_x[0]), x0=orig_x[0])), padlen=padlen)
-        return signal.cspline1d_eval(cj, new_x, dx=(orig_x[1] - orig_x[0]), x0=orig_x[0])
+        return signal.cspline1d_eval(cj, new_x, dx=tstep, x0=pad_x[0])
     elif method == "quadratic":
         qj = signal.qspline1d(pad_y)
-        # return tide_filt.unpadvec(
-        #    np.float64(signal.qspline1d_eval(qj, new_x, dx=(orig_x[1] - orig_x[0]), x0=orig_x[0])), padlen=padlen)
-        return signal.qspline1d_eval(qj, new_x, dx=(orig_x[1] - orig_x[0]), x0=orig_x[0])
+        return signal.qspline1d_eval(qj, new_x, dx=tstep, x0=pad_x[0])
     elif method == "univariate":
         interpolator = sp.interpolate.UnivariateSpline(pad_x, pad_y, k=3, s=0)  # s=0 interpolates
-        # return tide_filt.unpadvec(np.float64(interpolator(new_x)), padlen=padlen)
         return (interpolator(new_x)).astype(np.float64)
     else:
         raise ValueError(f"invalid interpolation method: {method}")
