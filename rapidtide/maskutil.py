@@ -25,6 +25,7 @@ from nilearn import masking
 from numpy.typing import ArrayLike, NDArray
 from sklearn.decomposition import PCA
 
+import rapidtide.fit as tide_fit
 import rapidtide.io as tide_io
 import rapidtide.miscmath as tide_math
 import rapidtide.stats as tide_stats
@@ -485,6 +486,7 @@ def getregionsignal(
     excludemask: Optional[NDArray] = None,
     signalgenmethod: str = "sum",
     pcacomponents: Union[float, str] = 0.8,
+    confounds: Optional[NDArray] = None,
     signame: str = "global mean",
     rt_floattype: type = np.float64,
     debug: bool = False,
@@ -521,6 +523,12 @@ def getregionsignal(
     pcacomponents : float or str, optional
         Number of PCA components to use. If float, specifies number of components;
         if "mle", uses maximum likelihood estimation. Default is 0.8.
+    confounds : ndarray, optional
+        Confound regressors, shape (n_regressors, n_timepoints), to remove from every
+        selected voxel (by least squares with an intercept; with zero mean regressors,
+        voxel means are kept) before the voxels are combined.  Pass the same processed regressors that were
+        removed from the data being analyzed, so the regional signal is drawn from the
+        same confound-cleaned data.  Default is None (no confound removal).
     signame : str, optional
         Name of the signal for logging purposes. Default is "global mean".
     rt_floattype : type, optional
@@ -549,6 +557,9 @@ def getregionsignal(
       do to the others: only the selected voxels contribute, and every per voxel
       quantity is indexed in that selected space.
     - If filtering is applied, the signal is filtered in-place using the provided filter.
+    - When `confounds` is given, the confounds are removed from each selected voxel
+      before any of the combination methods run, so every method sees the same
+      cleaned voxels that a voxelwise confound regression would produce.
 
     Examples
     --------
@@ -570,9 +581,12 @@ def getregionsignal(
 
     # combine all the voxels using one of the three methods
     globalmean = (indata[0, :]).astype(rt_floattype)
-    thesize = np.shape(themask)
     numvoxelsused = int(np.sum(np.where(themask > 0.0, 1, 0)))
     selectedvoxels = indata[np.where(themask > 0.0), :][0]
+    if confounds is not None:
+        selectedvoxels = tide_fit.removeconfounds(selectedvoxels, confounds).astype(
+            selectedvoxels.dtype
+        )
     if debug:
         print(f"getregionsignal: {selectedvoxels.shape=}")
     LGR.info(f"constructing global mean signal using {signalgenmethod}")
@@ -585,11 +599,10 @@ def getregionsignal(
     elif signalgenmethod == "meanscale":
         # accumulate from zero: only the selected voxels may contribute
         globalmean = np.zeros(indata.shape[1], dtype=rt_floattype)
-        themean = np.mean(indata, axis=1)
-        for vox in range(0, thesize[0]):
-            if themask[vox] > 0.0:
-                if themean[vox] != 0.0:
-                    globalmean += indata[vox, :] / themean[vox] - 1.0
+        themean = np.mean(selectedvoxels, axis=1)
+        for vox in range(0, selectedvoxels.shape[0]):
+            if themean[vox] != 0.0:
+                globalmean += selectedvoxels[vox, :] / themean[vox] - 1.0
         if debug:
             print("Meanscale method")
             print(f"getregionsignal: {globalmean.shape=}")
@@ -664,6 +677,7 @@ def saveregionaltimeseries(
     suffix: str = "",
     signalgenmethod: str = "sum",
     pcacomponents: Union[float, str] = 0.8,
+    confounds: Optional[NDArray] = None,
     rt_floattype: type = np.float64,
     debug: bool = False,
 ) -> Tuple[NDArray, NDArray]:
@@ -705,6 +719,9 @@ def saveregionaltimeseries(
         Method for generating the signal ('sum', 'mean', 'pca', etc.)
     pcacomponents : Union[float, str], default=0.8, optional
         Number of PCA components to use (or fraction of variance explained)
+    confounds : Optional[NDArray], default=None
+        Confound regressors, shape (n_regressors, n_timepoints), removed from each
+        selected voxel before the voxels are combined (see `getregionsignal`)
     rt_floattype : np.dtype, default=np.float64, optional
         Data type for floating point operations
     debug : bool, default=False, optional
@@ -750,6 +767,7 @@ def saveregionaltimeseries(
         excludemask=excludemask,
         signalgenmethod=signalgenmethod,
         pcacomponents=pcacomponents,
+        confounds=confounds,
         signame=tcdesc,
         rt_floattype=rt_floattype,
         debug=debug,

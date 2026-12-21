@@ -2934,6 +2934,60 @@ def confoundregress(
     return filtereddata, r2value
 
 
+def removeconfounds(data: NDArray, regressors: NDArray) -> NDArray:
+    """
+    Remove the fitted contribution of a set of regressors from one or more timecourses.
+
+    Each timecourse is fit by ordinary least squares to the regressors plus an intercept,
+    and the fitted regressor part (not the intercept) is subtracted, so with zero mean
+    regressors (such as the z-scored confounds `rapidtide.linfitfiltpass.confoundregress`
+    returns) every timecourse keeps its mean.  This is the same model, fit by the same criterion, that
+    `rapidtide.linfitfiltpass.confoundregress` applies voxel by voxel, but all the
+    timecourses are solved in one vectorized call.  Because the fit is linear in the data,
+    removing the regressors from a weighted average of timecourses gives the same result
+    as averaging the individually cleaned timecourses.
+
+    Parameters
+    ----------
+    data : NDArray
+        Timecourses to clean.  Either 1D, shape (ntimepoints,), or 2D, shape
+        (ntimecourses, ntimepoints).
+    regressors : NDArray
+        Regressors to remove, shape (nregressors, ntimepoints), or 1D for a single
+        regressor.
+
+    Returns
+    -------
+    NDArray
+        The cleaned timecourses, float64, with the same shape as `data`.
+
+    Raises
+    ------
+    ValueError
+        If the time dimensions of `data` and `regressors` differ.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> t = np.linspace(0.0, 10.0, 200)
+    >>> confound = np.sin(t)
+    >>> data = np.vstack([3.0 + 2.0 * confound, 1.0 - confound])
+    >>> np.allclose(removeconfounds(data, confound), [[3.0], [1.0]])
+    True
+    """
+    theregressors = np.atleast_2d(np.asarray(regressors, dtype=np.float64))
+    thedata = np.asarray(data, dtype=np.float64)
+    if thedata.shape[-1] != theregressors.shape[1]:
+        raise ValueError(
+            f"removeconfounds: data has {thedata.shape[-1]} timepoints but the regressors "
+            f"have {theregressors.shape[1]}"
+        )
+    design = np.vstack([np.ones(theregressors.shape[1]), theregressors]).T
+    coeffs = np.linalg.lstsq(design, np.atleast_2d(thedata).T, rcond=None)[0]
+    cleaned = np.atleast_2d(thedata) - (design[:, 1:] @ coeffs[1:, :]).T
+    return cleaned.reshape(thedata.shape)
+
+
 # --------------------------- Peak detection functions ----------------------------------------------
 # The following three functions are taken from the peakdetect distribution by Sixten Bergman
 # They were distributed under the DWTFYWTPL, so I'm relicensing them under Apache 2.0

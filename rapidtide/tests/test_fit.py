@@ -2482,6 +2482,51 @@ class TestFindmaxlagGaussReporting:
                 assert len(result) == 8
 
 
+# ========================= removeconfounds =========================
+
+
+class TestRemoveconfounds:
+    """Vectorized confound removal matches the voxelwise reference."""
+
+    def test_matches_the_voxelwise_confoundregress(self) -> None:
+        """Same model as fit.confoundregress, so the cleaned data agree."""
+        rng = np.random.default_rng(32)
+        regressors = rng.standard_normal((3, 80))
+        data = (
+            rng.standard_normal((5, 1)) * 100.0
+            + rng.standard_normal((5, 3)) @ regressors
+            + rng.standard_normal((5, 80))
+        )
+        expected, dummy = tide_fit.confoundregress(data, regressors, showprogressbar=False)
+        np.testing.assert_allclose(tide_fit.removeconfounds(data, regressors), expected)
+
+    def test_keeps_means_and_leaves_residuals_orthogonal(self) -> None:
+        """With a zero mean confound the mean is kept, and nothing of the confound is left."""
+        rng = np.random.default_rng(33)
+        confound = rng.standard_normal(60)
+        confound -= np.mean(confound)
+        data = 50.0 + 4.0 * confound + rng.standard_normal(60)
+        cleaned = tide_fit.removeconfounds(data, confound)
+        assert cleaned.shape == data.shape
+        assert np.mean(cleaned) == pytest.approx(np.mean(data))
+        assert np.dot(cleaned - np.mean(cleaned), confound) == pytest.approx(0.0, abs=1e-8)
+
+    def test_is_linear_in_the_data(self) -> None:
+        """Cleaning an average equals averaging the cleaned timecourses."""
+        rng = np.random.default_rng(34)
+        regressors = rng.standard_normal((2, 50))
+        data = rng.standard_normal((4, 50)) + rng.standard_normal((4, 2)) @ regressors
+        np.testing.assert_allclose(
+            tide_fit.removeconfounds(np.mean(data, axis=0), regressors),
+            np.mean(tide_fit.removeconfounds(data, regressors), axis=0),
+        )
+
+    def test_rejects_mismatched_lengths(self) -> None:
+        """A confound on a different time axis is an error, not a silent broadcast."""
+        with pytest.raises(ValueError):
+            tide_fit.removeconfounds(np.zeros((2, 50)), np.zeros((1, 49)))
+
+
 # ========================= Run the tests =========================
 
 

@@ -2142,3 +2142,180 @@ def test_a_temporal_mask_works_with_an_external_regressor_at_another_rate(
         assert len(theregressors[thepass]) == 100
         assert np.ptp(theregressors[thepass][20:40]) < 1e-5
         assert np.ptp(np.delete(theregressors[thepass], range(20, 40))) > 1.0
+
+
+@pytest.fixture(scope="module")
+def theconfoundeddataset(tmp_path_factory):
+    """
+    Build a small delayed-LFO dataset with one strong confound added to every voxel.
+
+    The confound is itself an LFO band signal, independent of the moving signal and
+    twice its amplitude, so a probe regressor built before confound regression is
+    dominated by it, while one built from the confound-cleaned data cannot contain it.
+
+    Parameters
+    ----------
+    tmp_path_factory : pytest.TempPathFactory
+        Create a temporary directory for fixture files.
+
+    Returns
+    -------
+    dict
+        Paths keyed by role, the confound timecourse under "confound", and the
+        containing directory under "dir".
+    """
+    thedir = tmp_path_factory.mktemp("confounded")
+    thexsize, theysize, thenumslices, thetimepoints, thetr = 6, 6, 2, 120, 1.5
+    thetimes = np.arange(thetimepoints) * thetr
+    therng = np.random.RandomState(1)
+    thefreqs = therng.uniform(0.01, 0.2, 30)
+    thephases = therng.uniform(0.0, 2.0 * np.pi, 30)
+    theconfound = 20.0 * _makelfo(thetimepoints, 1.0 / thetr, seed=11) / np.sqrt(15.0)
+    thedata = np.zeros((thexsize, theysize, thenumslices, thetimepoints), dtype=np.float32)
+    for thex in range(thexsize):
+        for they in range(theysize):
+            thedelay = 0.3 * (thex + they)
+            thesignal = np.sum(
+                np.sin(
+                    2.0 * np.pi * thefreqs[:, None] * (thetimes[None, :] - thedelay)
+                    + thephases[:, None]
+                ),
+                axis=0,
+            )
+            for thez in range(thenumslices):
+                thedata[thex, they, thez, :] = (
+                    1000.0
+                    + 10.0 * thesignal / np.sqrt(15.0)
+                    + theconfound
+                    + therng.normal(0.0, 0.5, thetimepoints)
+                )
+
+    theshape = (thexsize, theysize, thenumslices)
+    theterritories = np.zeros(theshape, dtype=np.float32)
+    theterritories[:3] = 1.0
+    theterritories[3:] = 2.0
+    thepaths = {"dir": str(thedir), "confound": theconfound}
+    thepaths["fmri"] = _savevolume(str(thedir / "confounded.nii.gz"), thedata, thetr=thetr)
+    thepaths["fullmask"] = _savevolume(
+        str(thedir / "full.nii.gz"), np.ones(theshape, dtype=np.float32)
+    )
+    thepaths["territories"] = _savevolume(str(thedir / "terr.nii.gz"), theterritories)
+    theconfoundfile = thedir / "confound.txt"
+    np.savetxt(theconfoundfile, theconfound)
+    thepaths["confoundfile"] = str(theconfoundfile)
+    return thepaths
+
+
+def _confoundedrun(thedataset: dict, theoutputname: str, theextraargs: list) -> str:
+    """Run rapidtide once on the confounded dataset.
+
+    Parameters
+    ----------
+    thedataset : dict
+        The confounded fixture dictionary.
+    theoutputname : str
+        Basename for this run's outputs.
+    theextraargs : list of str
+        Arguments appended to the standard set.
+
+    Returns
+    -------
+    str
+        The output root, so the caller can read results back.
+    """
+    theoutputroot = os.path.join(thedataset["dir"], theoutputname)
+    run_rapidtide(
+        [
+            thedataset["fmri"],
+            theoutputroot,
+            "--passes",
+            "1",
+            "--nprocs",
+            "1",
+            "--nodenoise",
+            "--numnull",
+            "0",
+            "--corrmask",
+            thedataset["fullmask"],
+            "--territorymap",
+            thedataset["territories"],
+        ]
+        + theextraargs
+    )
+    return theoutputroot
+
+
+def _readtsvcolumns(thefilename: str) -> dict:
+    """Read a BIDS tsv file into a dictionary of columns.
+
+    Parameters
+    ----------
+    thefilename : str
+        File name, without the .tsv/.json extension.
+
+    Returns
+    -------
+    dict
+        Column name mapped to its timecourse.
+    """
+    (
+        dummy,
+        dummy2,
+        thecolumns,
+        thedata,
+        dummy3,
+        dummy4,
+        dummy5,
+    ) = tide_io.readbidstsv(thefilename)
+    return dict(zip(thecolumns, np.atleast_2d(thedata)))
+
+
+def _corr(thefirst: np.ndarray, thesecond: np.ndarray) -> float:
+    """Pearson correlation of two equal-length timecourses.
+
+    Parameters
+    ----------
+    thefirst, thesecond : NDArray
+        The timecourses.
+
+    Returns
+    -------
+    float
+        Their correlation coefficient.
+    """
+    return float(np.corrcoef(thefirst, thesecond)[0, 1])
+
+
+def test_initial_regressor_is_free_of_the_confounds(theconfoundeddataset):
+    """
+    The default probe regressor is built from the confound-cleaned data.
+
+    With --confoundfile, the global mean used to be taken from the data before confound
+    regression, so it carried the confound and the sLFO fit put part of the confound
+    back into the denoised data.  The initial regressor, the moving regressor written
+    from it, and the territory timecourses all have to be uncorrelated with the
+    confound once it has been regressed out.  Without the confound file the same
+    regressor is dominated by the confound, which shows the test can tell the two apart.
+
+    Parameters
+    ----------
+    theconfoundeddataset : dict
+        Paths to the confounded synthetic dataset and the injected confound.
+    """
+    theconfound = theconfoundeddataset["confound"]
+    theclean = _confoundedrun(
+        theconfoundeddataset,
+        "withconfounds",
+        ["--confoundfile", theconfoundeddataset["confoundfile"], "--noconfoundderiv"],
+    )
+    theregional = _readtsvcolumns(f"{theclean}_desc-regionalprefilter_timeseries")
+    theinitial = _readtsvcolumns(f"{theclean}_desc-initialmovingregressor_timeseries")
+    theterritories = _readtsvcolumns(f"{theclean}_desc-territory_timeseries")
+    assert abs(_corr(theregional["startregressormask_LFO"], theconfound)) < 0.05
+    assert abs(_corr(theinitial["prefilt"], theconfound)) < 0.05
+    for thename in ["region_1", "region_2"]:
+        assert abs(_corr(theterritories[thename], theconfound)) < 1e-6, thename
+
+    theraw = _confoundedrun(theconfoundeddataset, "noconfounds", [])
+    theregional = _readtsvcolumns(f"{theraw}_desc-regionalprefilter_timeseries")
+    assert abs(_corr(theregional["startregressormask_LFO"], theconfound)) > 0.8
