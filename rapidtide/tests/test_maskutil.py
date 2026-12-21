@@ -28,6 +28,7 @@ _REPOROOT = os.path.abspath(os.path.join(os.path.dirname(_THISFILE), "..", "..")
 if _REPOROOT not in sys.path:
     sys.path.insert(0, _REPOROOT)
 
+import rapidtide.fit as tide_fit
 import rapidtide.maskutil as tide_maskutil
 
 
@@ -557,6 +558,46 @@ def getregionsignal_pca_offset_tests(debug: bool = False) -> None:
         )
 
 
+def getregionsignal_confounds_tests(debug: bool = False) -> None:
+    """Passing confounds gives the signal of the confound-cleaned voxels, for every method.
+
+    The reference cleans every voxel first with the voxelwise fit.confoundregress, which
+    is what the workflow's confound regression does to the analysis data, and then
+    builds the regional signal from that.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("getregionsignal_confounds_tests")
+
+    indata, includemask = _m26testdata()
+    rng = np.random.default_rng(132)
+    confounds = rng.standard_normal((2, indata.shape[1]))
+    contaminated = indata + rng.uniform(1.0, 5.0, (indata.shape[0], 2)) @ confounds
+    precleaned, dummy = tide_fit.confoundregress(contaminated, confounds, showprogressbar=False)
+    for method, extra in [("sum", {}), ("meanscale", {}), ("pca", {"pcacomponents": 2})]:
+        thesignal, dummy = tide_maskutil.getregionsignal(
+            contaminated,
+            includemask=includemask,
+            signalgenmethod=method,
+            confounds=confounds,
+            **extra,
+        )
+        expected, dummy = tide_maskutil.getregionsignal(
+            precleaned, includemask=includemask, signalgenmethod=method, **extra
+        )
+        assert np.allclose(thesignal, expected), (
+            f"{method} signal with confounds does not match the signal of the cleaned "
+            f"voxels: max difference {np.max(np.abs(thesignal - expected))}"
+        )
+        assert np.max(np.abs(confounds @ thesignal)) < 1e-6 * len(
+            thesignal
+        ), f"{method} signal still carries the confounds"
+
+
 def unionmasks_tests(debug: bool = False) -> None:
     """Verify unionmasks combines exclude masks as a union and never aliases its inputs.
 
@@ -623,6 +664,7 @@ def test_maskutil(debug=False, displayplots=False):
     getregionsignal_masked_pca_tests(debug=debug)
     getregionsignal_meanscale_tests(debug=debug)
     getregionsignal_pca_offset_tests(debug=debug)
+    getregionsignal_confounds_tests(debug=debug)
     saveregionaltimeseries_tests(debug=debug)
     unionmasks_tests(debug=debug)
 

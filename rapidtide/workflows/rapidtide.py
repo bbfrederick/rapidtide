@@ -1340,6 +1340,13 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                 cifti_hdr=theinputdata.cifti_hdr,
             )
 
+    # the processed confound regressors, on the valid time axis, so that the regional
+    # timecourses below come from the same confound-cleaned data as fmri_data_valid
+    if confound_blocks:
+        regionalconfounds = mergedregressors
+    else:
+        regionalconfounds = None
+
     # get rid of memory we aren't using
     tide_util.logmem("before purging full sized fmri data")
     meanvalue = np.mean(
@@ -1399,6 +1406,12 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             summarymethod="mean",
             debug=optiondict["debug"],
         )
+        if regionalconfounds is not None:
+            # each territory timecourse is a plain mean of demeaned voxels, so removing
+            # the confounds from it equals averaging the confound-cleaned voxels
+            territorytimecourses = tide_fit.removeconfounds(
+                territorytimecourses, regionalconfounds
+            )
         tide_io.writebidstsv(
             f"{outputname}_desc-territory_timeseries",
             territorytimecourses,
@@ -1429,6 +1442,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
         signalgenmethod=optiondict["initregressorsignalmethod"],
         pcacomponents=optiondict["initregressorpcacomponents"],
         excludemask=internalinitregressorexcludemask,
+        confounds=regionalconfounds,
         filedesc="regionalprefilter",
         extrainfo="prior to sLFO removal",
         suffix="_LFO",
@@ -1444,6 +1458,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             internalbrainmask,
             meanfreq,
             outputname,
+            confounds=regionalconfounds,
             filedesc="regionalprefilter",
             extrainfo="prior to sLFO removal",
             suffix="_LFO",
@@ -1463,6 +1478,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             meanfreq,
             outputname,
             excludemask=internalinvbrainmask,
+            confounds=regionalconfounds,
             filedesc="regionalprefilter",
             extrainfo="prior to sLFO removal",
             suffix="_LFO",
@@ -1482,6 +1498,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             meanfreq,
             outputname,
             excludemask=internalinvbrainmask,
+            confounds=regionalconfounds,
             filedesc="regionalprefilter",
             extrainfo="prior to sLFO removal",
             suffix="_LFO",
@@ -1501,6 +1518,7 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             meanfreq,
             outputname,
             excludemask=internalinvbrainmask,
+            confounds=regionalconfounds,
             filedesc="regionalprefilter",
             extrainfo="prior to sLFO removal",
             suffix="_LFO",
