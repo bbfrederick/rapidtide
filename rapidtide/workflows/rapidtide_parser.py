@@ -480,7 +480,9 @@ def _get_parser() -> Any:
         dest="premasktissueonly",
         action="store_true",
         help=(
-            "Apply more stringent masking prior to spatial filtering, removing CSF voxels (requires --graymattermask and --whitemattermask)."
+            "Apply more stringent masking prior to spatial filtering, removing CSF voxels "
+            "(requires --graymattermask and --whitemattermask).  Implies --premask, with "
+            "the union of the gray and white matter masks in place of the brain mask."
         ),
         default=False,
     )

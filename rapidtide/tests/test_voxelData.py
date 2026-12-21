@@ -331,6 +331,92 @@ def smooth_tests(debug=False):
     assert np.fabs(vc.smooth(2.0) - 0.0) < 1e-12
 
 
+def _makesmoothvoxeldata() -> tuple:
+    """
+    Build a 2x2x2x3 VoxelData of ones with file IO mocked and smoothing an identity.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    tuple
+        The VoxelData instance and the list of active patchers, which the caller
+        must stop.
+    """
+    nim = SimpleNamespace(affine=np.eye(4))
+    hdr = DummyHdr({"dim": [4, 2, 2, 2, 3], "pixdim": [0, 2.0, 2.0, 2.0, 1.0], "toffset": 0.0})
+    thepatchers = [
+        patch("rapidtide.voxelData.tide_io.checkiftext", return_value=False),
+        patch("rapidtide.voxelData.tide_io.checkifcifti", return_value=False),
+        patch(
+            "rapidtide.voxelData.tide_io.readfromnifti",
+            return_value=(
+                nim,
+                np.ones((2, 2, 2, 3)),
+                hdr,
+                [4, 2, 2, 2, 3],
+                [0, 2.0, 2.0, 2.0, 1.0],
+            ),
+        ),
+        patch("rapidtide.voxelData.tide_io.parseniftidims", return_value=(2, 2, 2, 3)),
+        patch("rapidtide.voxelData.tide_io.parseniftisizes", return_value=(2.0, 2.0, 2.0, 1.0)),
+        patch("rapidtide.voxelData.tide_filt.ssmooth", side_effect=lambda x, y, z, s, arr: arr),
+    ]
+    for thepatcher in thepatchers:
+        thepatcher.start()
+    v = tide_voxelData.VoxelData("dummy.nii.gz", timestep=1.0, validstart=0, validend=2)
+    return v, thepatchers
+
+
+def smooth_premask_tests(debug: bool = False) -> None:
+    """
+    Check that tissue premasking is a binary mask and that it works on its own.
+
+    Gray and white matter masks overlap at partial volume voxels.  Their sum used to
+    be multiplied into the data, doubling those voxels before smoothing, and
+    premasktissueonly did nothing unless premask was also set.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+
+    Returns
+    -------
+    None
+    """
+    if debug:
+        print("smooth_premask_tests")
+
+    # 0/1 uint16 masks, as rapidtide reads them, overlapping at one voxel
+    graymask = np.zeros((2, 2, 2), dtype=np.uint16)
+    whitemask = np.zeros((2, 2, 2), dtype=np.uint16)
+    graymask[0, :, :] = 1
+    whitemask[:, 0, :] = 1
+    tissue = (graymask + whitemask) > 0
+
+    for thepremask in [True, False]:
+        v, thepatchers = _makesmoothvoxeldata()
+        try:
+            v.smooth(
+                1.0,
+                graymask=graymask,
+                whitemask=whitemask,
+                premask=thepremask,
+                premasktissueonly=True,
+            )
+        finally:
+            for thepatcher in thepatchers:
+                thepatcher.stop()
+        for i in range(3):
+            # inside the tissue the data are untouched, never scaled by the overlap
+            np.testing.assert_allclose(v.nim_data[:, :, :, i][tissue], 1.0)
+            # and premasktissueonly masks even without premask
+            np.testing.assert_allclose(v.nim_data[:, :, :, i][~tissue], 0.0)
+
+
 def test_voxelData(debug=False, displayplots=False):
     """
     Verify voxelData.
@@ -348,6 +434,7 @@ def test_voxelData(debug=False, displayplots=False):
     voxeldata_readdata_nifti_tests(debug=debug)
     voxeldata_readdata_text_and_cifti_tests(debug=debug)
     smooth_tests(debug=debug)
+    smooth_premask_tests(debug=debug)
 
 
 if __name__ == "__main__":
