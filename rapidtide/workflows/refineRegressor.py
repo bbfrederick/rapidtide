@@ -1049,7 +1049,8 @@ def refineRegressor(
     optiondict : dict
         Dictionary containing various options and settings for the refinement process.
     fitmask : array_like
-        Boolean mask indicating voxels to be considered in fitting.
+        Boolean mask indicating voxels to be considered in fitting.  Not modified: the
+        offset and despeckle mask checks work on copies.
     internaloffsetincludemask_valid : array_like or None
         Mask for including voxels in offset calculation.
     internaloffsetexcludemask_valid : array_like or None
@@ -1139,7 +1140,7 @@ def refineRegressor(
     TimingLGR.info(f"Regressor refinement start, pass {thepass}")
     if optiondict["refineoffset"]:
         # check that we won't end up excluding all voxels from offset calculation before accepting mask
-        offsetmask = np.uint16(fitmask)
+        offsetmask = fitmask.astype(np.uint16, copy=True)
         if internaloffsetincludemask_valid is not None:
             offsetmask[np.where(internaloffsetincludemask_valid == 0)] = np.uint16(0)
         if internaloffsetexcludemask_valid is not None:
@@ -1185,7 +1186,7 @@ def refineRegressor(
             ] = 1
 
         # now check that we won't end up excluding all voxels from refinement before accepting mask
-        overallmask = np.uint16(fitmask)
+        overallmask = fitmask.astype(np.uint16, copy=True)
         if internalrefineincludemask_valid is not None:
             overallmask[np.where(internalrefineincludemask_valid == 0)] = np.uint16(0)
         if thisinternalrefineexcludemask_valid is not None:
