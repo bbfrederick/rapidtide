@@ -138,6 +138,11 @@ def regressfrommaps(
     tuple
         If `saveEVsandquit` is True, returns (0, regressorset, evset).
         Otherwise, returns (voxelsprocessed_regressionfilt, regressorset, evset).
+        `regressorset` is the voxel-specific regressors, shape (voxels, timepoints) when
+        `regressderivs` is 0 and (voxels, timepoints, regressderivs + 1) otherwise.
+        `evset` is the unshifted base regressor, shape (timepoints,) when `regressderivs`
+        is 0 and (timepoints, regressderivs + 1) otherwise, with the derivatives in
+        increasing order after the base column.
 
     Notes
     -----
@@ -241,7 +246,7 @@ def regressfrommaps(
         baseev = (genlagtc.yfromx(initial_fmri_x)).astype(rt_floattype)
         evset = tide_linfitfiltpass.makevoxelspecificderivs(
             baseev.reshape((1, -1)), regressderivs
-        ).reshape((-1, 2))
+        ).reshape((-1, regressderivs + 1))
     else:
         if debug:
             print(f"using raw lagged regressors for regression")
