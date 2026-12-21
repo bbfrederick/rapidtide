@@ -765,11 +765,23 @@ def test_prenorm_mean(debug=False):
     lagstrengths = np.ones(nvoxels) * 0.8
     R2vals = np.ones(nvoxels) * 0.6
 
-    original = shiftedtcs.copy()
-    prenorm(shiftedtcs, refinemask, lagtimes, lagmaxthresh, lagstrengths, R2vals, "mean", "R")
+    voxelmeans = np.linspace(100.0, 1000.0, nvoxels)
 
-    # After mean normalization and R weighting, values should change
-    assert not np.allclose(shiftedtcs, original)
+    original = shiftedtcs.copy()
+    prenorm(
+        shiftedtcs,
+        refinemask,
+        lagtimes,
+        lagmaxthresh,
+        lagstrengths,
+        R2vals,
+        "mean",
+        "R",
+        voxelmeans=voxelmeans,
+    )
+
+    # each voxel is divided by its own pre-alignment mean, then weighted by R
+    np.testing.assert_allclose(shiftedtcs, original * (0.8 / voxelmeans)[:, None])
 
     if debug:
         print("test_prenorm_mean passed")
@@ -983,7 +995,17 @@ def test_prenorm_masked_voxels(debug=False):
     lagstrengths = np.ones(nvoxels) * 0.8
     R2vals = np.ones(nvoxels) * 0.6
 
-    prenorm(shiftedtcs, refinemask, lagtimes, lagmaxthresh, lagstrengths, R2vals, "mean", "R")
+    prenorm(
+        shiftedtcs,
+        refinemask,
+        lagtimes,
+        lagmaxthresh,
+        lagstrengths,
+        R2vals,
+        "mean",
+        "R",
+        voxelmeans=np.full(nvoxels, 500.0),
+    )
 
     # Masked-out voxels should be zeroed
     for v in range(5, 10):
@@ -1629,6 +1651,7 @@ def test_prenorm_debug_reporting(debug=False):
         R2vals,
         "mean",
         "R",
+        voxelmeans=np.full(nvoxels, 300.0),
         debug=True,
     )
     assert np.all(np.isfinite(shiftedtcs))

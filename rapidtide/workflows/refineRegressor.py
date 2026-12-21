@@ -276,6 +276,7 @@ class RegressorRefiner:
         self.padtrs = padtrs
         self.refineprenorm = refineprenorm
         self.refineweighting = refineweighting
+        self.voxelmeans = None
         self.refinetype = refinetype
         self.pcacomponents = pcacomponents
         self.dodispersioncalc = dodispersioncalc
@@ -631,7 +632,8 @@ class RegressorRefiner:
         -----
         The function utilizes the `tide_refineRegressorFuncs.alignvoxels` function internally
         and passes all relevant processing parameters including multiprocessing settings,
-        detrending options, and padding parameters.
+        detrending options, and padding parameters.  It also records each voxel's mean in
+        `voxelmeans`, before alignment demeans the timecourses, for mean prenormalization.
 
         Examples
         --------
@@ -640,6 +642,7 @@ class RegressorRefiner:
         """
         # align timecourses to prepare for refinement
         self.LGR.info("aligning timecourses")
+        self.voxelmeans = np.mean(fmri_data_valid, axis=1)
         voxelsprocessed_rra = tide_refineRegressorFuncs.alignvoxels(
             fmri_data_valid,
             fmritr,
@@ -694,6 +697,7 @@ class RegressorRefiner:
         - self.lagmaxthresh: maximum lag threshold
         - self.refineprenorm: refinement pre-normalization parameters
         - self.refineweighting: refinement weighting parameters
+        - self.voxelmeans: each voxel's mean before alignment, set by `alignvoxels`
 
         Examples
         --------
@@ -708,6 +712,7 @@ class RegressorRefiner:
             R2,
             self.refineprenorm,
             self.refineweighting,
+            voxelmeans=self.voxelmeans,
         )
 
     def stopdecision(self, thepass: int, regressormse: float) -> Tuple[bool, Optional[str]]:

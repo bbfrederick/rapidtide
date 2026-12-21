@@ -574,6 +574,7 @@ def prenorm(
     R2vals: NDArray,
     refineprenorm: str,
     refineweighting: str,
+    voxelmeans: NDArray | None = None,
     debug: bool = False,
 ) -> None:
     """
@@ -598,12 +599,17 @@ def prenorm(
         Array of R-squared values, shape (n_samples,).
     refineprenorm : str
         Normalization method to use: 'mean', 'var', 'std', or 'invlag'.
-        If any other value is provided, unit normalization is applied.
+        If any other value is provided, unit normalization is applied.  'mean' divides
+        by `voxelmeans`, since the shifted timecourses were demeaned when they were
+        aligned and their own means are near zero.
     refineweighting : str
         Weighting method to use: 'R' (the signed correlation), 'R2' (the squared
         correlation, with the correlation's sign), or anything else (the sign of the
         correlation alone). Every weighting flips anticorrelated voxels, so they add to
         the refined regressor instead of cancelling it.
+    voxelmeans : NDArray or None, optional
+        Each voxel's mean before alignment demeaned it, shape (n_samples,).  Required
+        when `refineprenorm` is 'mean'.  Default is None.
     debug : bool, optional
         If True, print debug information about input shapes and intermediate values.
 
@@ -611,6 +617,11 @@ def prenorm(
     -------
     None
         The function modifies `shiftedtcs` in-place.
+
+    Raises
+    ------
+    ValueError
+        If `refineprenorm` is 'mean' and `voxelmeans` is None.
 
     Notes
     -----
@@ -627,7 +638,9 @@ def prenorm(
     >>> lagmaxthresh = 2.0
     >>> lagstrengths = np.random.rand(10)
     >>> R2vals = np.random.rand(10)
-    >>> prenorm(shiftedtcs, refinemask, lagtimes, lagmaxthresh, lagstrengths, R2vals, "mean", "R", debug=True)
+    >>> voxelmeans = np.full(10, 1000.0)
+    >>> prenorm(shiftedtcs, refinemask, lagtimes, lagmaxthresh, lagstrengths, R2vals, "mean", "R",
+    ...         voxelmeans=voxelmeans)
     """
     if debug:
         print(f"{shiftedtcs.shape=}"),
@@ -639,7 +652,9 @@ def prenorm(
         print(f"{refineprenorm=}"),
         print(f"{refineweighting=}"),
     if refineprenorm == "mean":
-        thedivisor = np.mean(shiftedtcs, axis=1)
+        if voxelmeans is None:
+            raise ValueError("mean prenormalization needs the voxel means from before alignment")
+        thedivisor = voxelmeans
     elif refineprenorm == "var":
         thedivisor = np.var(shiftedtcs, axis=1)
     elif refineprenorm == "std":
