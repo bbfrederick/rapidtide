@@ -541,8 +541,10 @@ def getregionsignal(
     -----
     - The function applies `includemask` and `excludemask` sequentially to define
       which voxels are used in signal computation.
+    - For "meanscale" method, each selected voxel is divided by its own mean and has
+      1 subtracted (fractional change), and these are summed over the selected voxels.
     - For "pca" method, PCA is fitted to the selected voxels after each has been
-      scaled by its own mean and variance, and the global signal is the mean over
+      demeaned and divided by its own variance, and the global signal is the mean over
       voxels of the reconstruction.  The masks apply to this method exactly as they
       do to the others: only the selected voxels contribute, and every per voxel
       quantity is indexed in that selected space.
@@ -581,6 +583,8 @@ def getregionsignal(
             print("Sum method")
             print(f"getregionsignal: {globalmean.shape=}")
     elif signalgenmethod == "meanscale":
+        # accumulate from zero: only the selected voxels may contribute
+        globalmean = np.zeros(indata.shape[1], dtype=rt_floattype)
         themean = np.mean(indata, axis=1)
         for vox in range(0, thesize[0]):
             if themask[vox] > 0.0:
@@ -601,7 +605,7 @@ def getregionsignal(
         for vox in range(0, selectedvoxels.shape[0]):
             scaledvoxels[vox, :] = selectedvoxels[vox, :] - themean[vox]
             if thevar[vox] > 0.0:
-                scaledvoxels[vox, :] = selectedvoxels[vox, :] / thevar[vox]
+                scaledvoxels[vox, :] /= thevar[vox]
         try:
             thefit = PCA(n_components=pcacomponents).fit(scaledvoxels)
         except ValueError:

@@ -463,6 +463,100 @@ def getregionsignal_masked_pca_tests(debug=False):
     )
 
 
+def _m26testdata() -> tuple[np.ndarray, np.ndarray]:
+    """Make voxel data with large, different baselines and a shared fluctuation.
+
+    Returns
+    -------
+    indata : ndarray
+        Array of shape (6, 40): voxel 0 is a large baseline with its own fluctuation,
+        voxels 1-5 share a common signal at different amplitudes on top of different
+        baselines.
+    includemask : ndarray
+        Mask selecting voxels 1-5, so voxel 0 is never part of the region.
+    """
+    rng = np.random.default_rng(26)
+    timepoints = 40
+    common = rng.standard_normal(timepoints)
+    indata = np.zeros((6, timepoints), dtype=np.float64)
+    indata[0, :] = 5000.0 + 50.0 * rng.standard_normal(timepoints)
+    for vox in range(1, 6):
+        indata[vox, :] = 100.0 * vox + 2.0 * vox * common + 0.1 * rng.standard_normal(timepoints)
+    includemask = np.array([0, 1, 1, 1, 1, 1], dtype=np.uint16)
+    return indata, includemask
+
+
+def getregionsignal_meanscale_tests(debug: bool = False) -> None:
+    """The meanscale method averages fractional change over the selected voxels only.
+
+    The accumulator used to start from voxel 0's raw timecourse, so a voxel outside the
+    mask - usually with a baseline far larger than any fractional change - leaked into the
+    signal.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("getregionsignal_meanscale_tests")
+
+    indata, includemask = _m26testdata()
+    thesignal, dummy = tide_maskutil.getregionsignal(
+        indata, includemask=includemask, signalgenmethod="meanscale"
+    )
+    selected = indata[1:, :]
+    expected = np.mean(selected / np.mean(selected, axis=1)[:, None] - 1.0, axis=0)
+    expected = (expected - np.mean(expected)) / np.std(expected)
+    assert np.allclose(thesignal, expected), (
+        "meanscale signal does not match the mean fractional change of the selected "
+        f"voxels: max difference {np.max(np.abs(thesignal - expected))}"
+    )
+
+
+def getregionsignal_pca_offset_tests(debug: bool = False) -> None:
+    """The pca method works on demeaned voxels, so baselines do not change the signal.
+
+    The scaling loop used to overwrite each demeaned voxel with the raw voxel divided by
+    its variance, so the PCA saw every voxel's baseline.  With every component kept, the
+    reconstruction of demeaned data is exact and the result has to match the sum method;
+    and shifting each voxel by a constant must not change the answer.
+
+    Parameters
+    ----------
+    debug : bool, optional
+        Enable diagnostic output for the test.
+    """
+    if debug:
+        print("getregionsignal_pca_offset_tests")
+
+    indata, includemask = _m26testdata()
+    numselected = int(np.sum(includemask))
+    thepca, dummy = tide_maskutil.getregionsignal(
+        indata, includemask=includemask, signalgenmethod="pca", pcacomponents=numselected
+    )
+    thesum, dummy = tide_maskutil.getregionsignal(
+        indata, includemask=includemask, signalgenmethod="sum"
+    )
+    assert np.allclose(thepca, thesum), (
+        "full rank pca signal does not match the sum signal: "
+        f"max difference {np.max(np.abs(thepca - thesum))}"
+    )
+
+    shifted = indata + np.array([0.0, 7000.0, -50.0, 300.0, 0.0, 1.0e4])[:, None]
+    for ncomp in [1, 0.8]:
+        theoriginal, dummy = tide_maskutil.getregionsignal(
+            indata, includemask=includemask, signalgenmethod="pca", pcacomponents=ncomp
+        )
+        theshifted, dummy = tide_maskutil.getregionsignal(
+            shifted, includemask=includemask, signalgenmethod="pca", pcacomponents=ncomp
+        )
+        assert np.allclose(theoriginal, theshifted), (
+            f"pca signal (pcacomponents={ncomp}) depends on voxel baselines: "
+            f"max difference {np.max(np.abs(theoriginal - theshifted))}"
+        )
+
+
 def unionmasks_tests(debug: bool = False) -> None:
     """Verify unionmasks combines exclude masks as a union and never aliases its inputs.
 
@@ -527,6 +621,8 @@ def test_maskutil(debug=False, displayplots=False):
     getmaskset_tests(debug=debug)
     getregionsignal_tests(debug=debug)
     getregionsignal_masked_pca_tests(debug=debug)
+    getregionsignal_meanscale_tests(debug=debug)
+    getregionsignal_pca_offset_tests(debug=debug)
     saveregionaltimeseries_tests(debug=debug)
     unionmasks_tests(debug=debug)
 
