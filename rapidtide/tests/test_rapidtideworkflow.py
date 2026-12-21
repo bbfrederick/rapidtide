@@ -1955,3 +1955,114 @@ def test_bipolar_significance_counts_anticorrelated_voxels(tmp_path) -> None:
     assert theoptions["p_lt_0p050_pass1_fitthresh"] == pytest.approx(
         theoptions["p_lt_0p050_pass1_thresh.txt"], abs=0.02
     )
+
+
+# ==================== confound regression in the final sLFO filter ====================
+
+
+@pytest.fixture(scope="module")
+def theconfoundeddataset(tmp_path_factory) -> dict:
+    """
+    Build a small delayed-sinusoid dataset with a broadband confound in every voxel.
+
+    The confound is white noise, so it has power outside the LFO band and survives
+    the sLFO filter unless the motion/confound regression removes it.
+
+    Parameters
+    ----------
+    tmp_path_factory : pytest.TempPathFactory
+        Create a temporary directory for fixture files.
+
+    Returns
+    -------
+    dict
+        Paths keyed by role, the containing directory under "dir", and the confound
+        timecourse under "confound".
+    """
+    thedir = tmp_path_factory.mktemp("rapidtideconfounds")
+    thexsize, theysize, thenumslices, thetimepoints, thetr = 6, 6, 2, 100, 1.5
+    thetimes = np.arange(thetimepoints) * thetr
+    therng = np.random.RandomState(1)
+    theconfound = therng.normal(0.0, 1.0, thetimepoints)
+    thedata = np.zeros((thexsize, theysize, thenumslices, thetimepoints), dtype=np.float32)
+    for thex in range(thexsize):
+        for they in range(theysize):
+            for thez in range(thenumslices):
+                thedata[thex, they, thez, :] = (
+                    100.0
+                    + 10.0 * np.sin(2.0 * np.pi * 0.05 * (thetimes - 0.3 * (thex + they)))
+                    + 5.0 * theconfound
+                    + therng.normal(0.0, 0.5, thetimepoints)
+                )
+    theshape = (thexsize, theysize, thenumslices)
+    thepaths = {"dir": str(thedir), "confound": theconfound}
+    thepaths["fmri"] = _savevolume(str(thedir / "confounded.nii.gz"), thedata, thetr=thetr)
+    thepaths["fullmask"] = _savevolume(
+        str(thedir / "full.nii.gz"), np.ones(theshape, dtype=np.float32)
+    )
+    thepaths["confoundfile"] = str(thedir / "confound.txt")
+    np.savetxt(thepaths["confoundfile"], theconfound)
+    return thepaths
+
+
+@pytest.mark.parametrize(
+    "thereadoption",
+    [["--spatialfilt", "1.0"], ["--denoisesourcefile", None]],
+    ids=["spatialfilt", "denoisesourcefile"],
+)
+def test_the_final_sLFO_filter_keeps_the_confound_regression(
+    theconfoundeddataset: dict, thereadoption: list
+) -> None:
+    """
+    Data reread for the final sLFO filter must still have the confounds regressed out.
+
+    With spatial smoothing or a denoise source file, the unsmoothed data are read back
+    from disk for the final regression.  That reread used to skip the motion/confound
+    regression, so the confound came back in lfofilterCleaned.
+
+    The data the final filter worked on are lfofilterCleaned + lfofilterRemoved.  That
+    sum is checked rather than lfofilterCleaned alone: once the LFO signal is removed,
+    the small residual is dominated by the chance projection of the LFO signal onto the
+    confound, which the confound regression took out first and the sLFO fit then
+    removes a second time.
+
+    Parameters
+    ----------
+    theconfoundeddataset : dict
+        Paths to the confounded dataset, its confound file, and the output directory.
+    thereadoption : list
+        The option that makes the final regression reread the data.  A None value is
+        replaced by the input fMRI file.
+    """
+    theextraargs = [
+        theconfoundeddataset["fmri"] if thearg is None else thearg for thearg in thereadoption
+    ]
+    theoutputroot = os.path.join(theconfoundeddataset["dir"], f"reread_{thereadoption[0][2:]}")
+    run_rapidtide(
+        [
+            theconfoundeddataset["fmri"],
+            theoutputroot,
+            "--passes",
+            "1",
+            "--nprocs",
+            "1",
+            "--corrmask",
+            theconfoundeddataset["fullmask"],
+            "--confoundfile",
+            theconfoundeddataset["confoundfile"],
+            "--noconfoundderiv",
+            "--outputlevel",
+            "more",
+        ]
+        + theextraargs
+    )
+    dummy, thecleaned, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-lfofilterCleaned_bold.nii.gz"
+    )
+    dummy, theremoved, dummy2, dummy3, dummy4 = tide_io.readfromnifti(
+        f"{theoutputroot}_desc-lfofilterRemoved_bold.nii.gz"
+    )
+    thefilterinput = (thecleaned + theremoved).reshape((-1, thecleaned.shape[-1]))
+    theconfound = theconfoundeddataset["confound"]
+    thecorrs = np.array([np.corrcoef(thetc, theconfound)[0, 1] for thetc in thefilterinput])
+    assert np.max(np.fabs(thecorrs)) < 1e-3, "the final sLFO filter ran on unregressed data"

@@ -471,6 +471,64 @@ def makepseudodata(meanvalue: NDArray, movingsignal: NDArray, validvoxels: NDArr
     return np.ravel(meanvalue)[validvoxels, None] + movingsignal
 
 
+def regressconfounds(
+    theregressors: NDArray,
+    theregressorlabels: list[str],
+    fmri_data_valid: NDArray,
+    fmritr: float,
+    validstart: int,
+    validend: int,
+    optiondict: dict[str, Any],
+) -> tuple[NDArray, list[str], NDArray, Optional[NDArray]]:
+    """
+    Regress the expanded motion/confound regressors out of the valid fMRI data.
+
+    The same call is made on the data used for the similarity passes and, if the final
+    sLFO filter rereads the data from disk, on the reread data, so both are cleaned
+    identically.
+
+    Parameters
+    ----------
+    theregressors : NDArray
+        The expanded (raw, unprocessed) confound regressors, shape (numregressors,
+        numtimepoints) on the full fMRI time axis.
+    theregressorlabels : list of str
+        One label per regressor.
+    fmri_data_valid : NDArray
+        The valid voxels' timecourses, shape (numvalidvoxels, numvalidtimepoints).
+    fmritr : float
+        The fMRI TR in seconds.
+    validstart : int
+        First valid timepoint.
+    validend : int
+        Last valid timepoint (inclusive).
+    optiondict : dict
+        Run options; uses "nprocs_confoundregress", "orthogonalize",
+        "showprogressbar", "mklthreads" and "threaddebug".
+
+    Returns
+    -------
+    tuple of (NDArray, list of str, NDArray, NDArray or None)
+        The preprocessed regressors, their labels, the cleaned data, and the per-voxel
+        R2 of the confound fit (None if no regressor survived orthogonalization, in
+        which case the data are returned unchanged).
+    """
+    tide_util.disablemkl(optiondict["nprocs_confoundregress"], debug=optiondict["threaddebug"])
+    theresults = tide_linfitfiltpass.confoundregress(
+        theregressors,
+        theregressorlabels,
+        fmri_data_valid,
+        fmritr,
+        nprocs=optiondict["nprocs_confoundregress"],
+        tcstart=validstart,
+        tcend=validend + 1,
+        orthogonalize=optiondict["orthogonalize"],
+        showprogressbar=optiondict["showprogressbar"],
+    )
+    tide_util.enablemkl(optiondict["mklthreads"], debug=optiondict["threaddebug"])
+    return theresults
+
+
 def rapidtide_main(argparsingfunc: Any) -> None:
     """
     Process fMRI data to perform spatially localized signal-to-noise ratio (sLFO) analysis.
@@ -1140,24 +1198,24 @@ def rapidtide_main(argparsingfunc: Any) -> None:
             print(f"{fmritr=}")
             print(f"{validstart=}")
             print(f"{validend=}")
-        tide_util.disablemkl(optiondict["nprocs_confoundregress"], debug=optiondict["threaddebug"])
+        # keep the unprocessed regressors so data reread for the final sLFO filter can be
+        # cleaned the same way
+        rawconfoundregressors = mergedregressors
+        rawconfoundregressorlabels = list(mergedregressorlabels)
         (
             mergedregressors,
             mergedregressorlabels,
             fmri_data_valid,
             confoundr2,
-        ) = tide_linfitfiltpass.confoundregress(
-            mergedregressors,
-            mergedregressorlabels,
+        ) = regressconfounds(
+            rawconfoundregressors,
+            rawconfoundregressorlabels,
             fmri_data_valid,
             fmritr,
-            nprocs=optiondict["nprocs_confoundregress"],
-            tcstart=validstart,
-            tcend=validend + 1,
-            orthogonalize=optiondict["orthogonalize"],
-            showprogressbar=optiondict["showprogressbar"],
+            validstart,
+            validend,
+            optiondict,
         )
-        tide_util.enablemkl(optiondict["mklthreads"], debug=optiondict["threaddebug"])
         if confoundr2 is None:
             print("There are no nonzero confound regressors - exiting")
             sys.exit()
@@ -3318,6 +3376,19 @@ def rapidtide_main(argparsingfunc: Any) -> None:
                 theinputdata.setvalidvoxels(validvoxels)
 
             fmri_data_valid = theinputdata.validdata() + 0.0
+
+            if confound_blocks:
+                # the reread data have not had the motion/confound regression yet
+                LGR.info("reapplying confound regression to the reread data")
+                dummy, dummy2, fmri_data_valid, dummy3 = regressconfounds(
+                    rawconfoundregressors,
+                    rawconfoundregressorlabels,
+                    fmri_data_valid,
+                    fmritr,
+                    validstart,
+                    validend,
+                    optiondict,
+                )
 
             if optiondict["docvrmap"]:
                 # percent normalize the fmri data
