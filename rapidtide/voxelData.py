@@ -1006,16 +1006,17 @@ class VoxelData:
             Binary mask for the brain region. Required if `premask` is True and
             `premasktissueonly` is False.
         graymask : NDArray | None, optional
-            Binary mask for gray matter. Required if `premask` is True and
+            Mask for gray matter; nonzero voxels are tissue. Required if
             `premasktissueonly` is True.
         whitemask : NDArray | None, optional
-            Binary mask for white matter. Required if `premask` is True and
+            Mask for white matter; nonzero voxels are tissue. Required if
             `premasktissueonly` is True.
         premask : bool, optional
-            If True, applies the mask before smoothing. Default is False.
+            If True, applies the brain mask before smoothing. Default is False.
         premasktissueonly : bool, optional
-            If True, applies the mask only to gray and white matter. Requires
-            `graymask` and `whitemask` to be provided. Default is False.
+            If True, applies the union of the gray and white matter masks before
+            smoothing, whether or not `premask` is set. Requires `graymask` and
+            `whitemask` to be provided. Default is False.
         showprogressbar : bool, optional
             If True, displays a progress bar during processing. Default is False.
 
@@ -1024,12 +1025,18 @@ class VoxelData:
         float
             The actual `gausssigma` value used for smoothing.
 
+        Raises
+        ------
+        ValueError
+            If `premasktissueonly` is True and `graymask` or `whitemask` is None, or
+            if only `premask` is True and `brainmask` is None.
+
         Notes
         -----
         - For CIFTI and text file types, smoothing is skipped.
         - The function modifies `self.nim_data` in-place.
-        - If `premask` is True, the mask is applied to the timepoints specified by
-          `self.validstart` to `self.validend`.
+        - If `premask` or `premasktissueonly` is True, the mask is applied to the
+          timepoints specified by `self.validstart` to `self.validend`.
 
         Examples
         --------
@@ -1050,11 +1057,13 @@ class VoxelData:
             # set gausssigma automatically
             gausssigma = np.mean([self.xdim, self.ydim, self.slicethickness]) / 2.0
         if gausssigma > 0.0:
-            # premask data if requested
-            if premask:
+            # premask data if requested - premasktissueonly implies premask
+            if premask or premasktissueonly:
                 if premasktissueonly:
                     if (graymask is not None) and (whitemask is not None):
-                        multmask = graymask + whitemask
+                        # the masks overlap at partial volume voxels, so their sum
+                        # would scale those voxels up - use the union instead
+                        multmask = ((graymask > 0) | (whitemask > 0)).astype(self.nim_data.dtype)
                     else:
                         raise ValueError(
                             "ERROR: graymask and whitemask must be defined to use premasktissueonly - exiting"
