@@ -664,6 +664,158 @@ def test_notch_savgol_csd_wiener_and_spectrum_helpers():
     assert np.isfinite(flat)
 
 
+ARBFS = 1.0 / 1.5
+ARBLEN = 260
+
+
+def makearbtestsignal(numpoints: int = ARBLEN) -> np.ndarray:
+    """
+    Make an in-band sinusoid on a constant offset for the arb filter edge tests.
+
+    Parameters
+    ----------
+    numpoints : int, optional
+        Number of samples, taken at ``ARBFS``. Default is ``ARBLEN``.
+
+    Returns
+    -------
+    numpy.ndarray
+        A unit amplitude 0.05 Hz sinusoid with a mean near 1.0.
+    """
+    return 1.0 + np.sin(2.0 * np.pi * 0.05 * np.arange(numpoints) / ARBFS)
+
+
+def makearbfilter(
+    freqs: tuple[float, float, float, float],
+    filtertype: str = "arb",
+    transferfunc: str = "trapezoidal",
+    correctfreq: bool = True,
+) -> NoncausalFilter:
+    """
+    Make an arbitrary band filter with the given edges.
+
+    Parameters
+    ----------
+    freqs : tuple of float
+        The lower stop, lower pass, upper pass, and upper stop frequencies, in Hz.
+    filtertype : str, optional
+        "arb" or "arb_stop". Default is "arb".
+    transferfunc : str, optional
+        Transfer function type. Default is "trapezoidal".
+    correctfreq : bool, optional
+        Whether out of range edges are corrected. Default is True.
+
+    Returns
+    -------
+    NoncausalFilter
+        The configured filter.
+    """
+    thefilter = NoncausalFilter(
+        filtertype, transferfunc=transferfunc, padtime=30.0, correctfreq=correctfreq
+    )
+    thefilter.setfreqs(*freqs)
+    return thefilter
+
+
+@pytest.mark.parametrize("numpoints", [100, 101])
+@pytest.mark.parametrize("upperpass", [0.0, 0.4, 1.0, 3.0])
+def test_trapezoidal_transferfunc_is_symmetric(upperpass: float, numpoints: int) -> None:
+    """
+    Verify the ramp is real-signal symmetric, including when it starts in the DC bin.
+
+    Parameters
+    ----------
+    upperpass : float
+        Start of the ramp, in Hz. With 1 Hz bins, values below 1.0 fall in the DC bin.
+    numpoints : int
+        Transfer function length, even or odd.
+    """
+    fs = float(numpoints)
+    x = np.zeros(numpoints)
+    for tf in [
+        getlptransfunc(fs, x, upperpass=upperpass, upperstop=5.0, type="trapezoidal"),
+        getlptrapfftfunc(fs, upperpass, 5.0, x),
+    ]:
+        passbin = int(upperpass)
+        np.testing.assert_allclose(tf[passbin:6], np.linspace(1.0, 0.0, 6 - passbin))
+        np.testing.assert_allclose(tf[1:], tf[1:][::-1])
+
+
+@pytest.mark.parametrize("transferfunc", ["trapezoidal", "brickwall", "butterworth"])
+@pytest.mark.parametrize(
+    "freqs",
+    [
+        (0.0, 0.01, 0.15, 0.16),
+        (0.0005, 0.01, 0.15, 0.16),
+        (0.0, 0.001, 0.15, 0.16),
+        (0.0005, 0.001, 0.15, 0.16),
+        (0.0, 0.01, -1.0, -1.0),
+        (0.009, 0.01, 0.3, 0.7),
+    ],
+)
+def test_arb_edges_outside_resolvable_range(
+    freqs: tuple[float, float, float, float], transferfunc: str
+) -> None:
+    """
+    Verify arb filters with out of range edges keep the passband and drop the mean.
+
+    Parameters
+    ----------
+    freqs : tuple of float
+        The lower stop, lower pass, upper pass, and upper stop frequencies, in Hz.
+    transferfunc : str
+        Transfer function type.
+    """
+    x = makearbtestsignal()
+    passed = makearbfilter(freqs, transferfunc=transferfunc).apply(ARBFS, x)
+    stopped = makearbfilter(freqs, filtertype="arb_stop", transferfunc=transferfunc).apply(
+        ARBFS, x
+    )
+    assert np.std(passed) == pytest.approx(np.std(x), rel=0.02)
+    assert np.mean(passed) == pytest.approx(0.0, abs=0.05)
+    np.testing.assert_allclose(passed + stopped, x, atol=1e-10)
+
+
+@pytest.mark.parametrize("transferfunc", ["trapezoidal", "brickwall", "butterworth"])
+def test_arb_zero_lowerpass_is_still_a_lowpass(transferfunc: str) -> None:
+    """
+    Verify a zero lower pass edge is not raised, so the filter keeps the mean.
+
+    Parameters
+    ----------
+    transferfunc : str
+        Transfer function type.
+    """
+    x = makearbtestsignal()
+    filtered = makearbfilter((0.0, 0.0, 0.15, 0.16), transferfunc=transferfunc).apply(ARBFS, x)
+    assert np.mean(filtered) == pytest.approx(np.mean(x), abs=0.02)
+
+
+def test_arb_correction_does_not_carry_over_to_other_data() -> None:
+    """Verify filtering a short timecourse does not change how a long one is filtered."""
+    freqs = (0.001, 0.002, 0.15, 0.4)
+    longdata = makearbtestsignal(4000)
+    reused = makearbfilter(freqs)
+    reused.apply(ARBFS, makearbtestsignal(100))
+    np.testing.assert_array_equal(
+        reused.apply(ARBFS, longdata), makearbfilter(freqs).apply(ARBFS, longdata)
+    )
+
+
+@pytest.mark.parametrize("freqs", [(0.0005, 0.001, 0.15, 0.16), (0.009, 0.01, 0.3, 0.7)])
+def test_arb_edges_raise_without_correctfreq(freqs: tuple[float, float, float, float]) -> None:
+    """
+    Verify out of range edges are refused when frequency correction is off.
+
+    Parameters
+    ----------
+    freqs : tuple of float
+        The lower stop, lower pass, upper pass, and upper stop frequencies, in Hz.
+    """
+    with pytest.raises(ValueError):
+        makearbfilter(freqs, correctfreq=False).apply(ARBFS, makearbtestsignal())
+
+
 if __name__ == "__main__":
     mpl.use("TkAgg")
     test_filterprops(displayplots=True, debug=True)
