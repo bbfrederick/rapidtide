@@ -563,7 +563,42 @@ class NoncausalFilter:
         """
         return self.lowerstop, self.lowerpass, self.upperpass, self.upperstop
 
-    def apply(self, Fs, data):
+    def _resolvablearbfreqs(
+        self, nyquistlimit: float, lowestfreq: float
+    ) -> Tuple[float, float, float, float]:
+        """
+        Return the arbitrary band edges, limited to what the data can resolve.
+
+        Parameters
+        ----------
+        nyquistlimit : float
+            Nyquist frequency of the data, in Hz.
+        lowestfreq : float
+            Lowest frequency the data can usefully resolve, in Hz.
+
+        Returns
+        -------
+        tuple of float
+            The lower stop, lower pass, upper pass, and upper stop frequencies, in Hz.
+
+        Notes
+        -----
+        A lower pass edge of zero (or less) requests a lowpass filter, so it is left alone, as are
+        negative upper edges, which request a highpass filter. The lower stop edge is never
+        raised, since a transition band may start anywhere down to DC. The stored edges are not
+        changed, so the filter can be reused on data with a different length or sample rate.
+        """
+        lowerpass = self.arb_lowerpass
+        if lowerpass > 0.0:
+            lowerpass = max(lowerpass, lowestfreq)
+        return (
+            self.arb_lowerstop,
+            lowerpass,
+            min(self.arb_upperpass, nyquistlimit),
+            min(self.arb_upperstop, nyquistlimit),
+        )
+
+    def apply(self, Fs: float, data: NDArray) -> NDArray:
         """
         Apply the filter to a dataset.
 
@@ -571,13 +606,19 @@ class NoncausalFilter:
         ----------
         Fs : float
             Sample frequency (Hz) of the input data.
-        data : 1D float array
-            The data to be filtered.
+        data : NDArray
+            The data to be filtered, as a 1D float array.
 
         Returns
         -------
-        filtereddata : 1D float array
+        NDArray
             The filtered data with the same shape as the input `data`.
+
+        Raises
+        ------
+        ValueError
+            If the whole band is outside the range the data can resolve, if any edge is outside
+            that range and `correctfreq` is False, or if the filter type is unknown.
 
         Notes
         -----
@@ -585,7 +626,8 @@ class NoncausalFilter:
         It performs bounds checking and handles various error conditions, including cases
         where filter frequencies exceed the Nyquist limit or fall below the minimum
         resolvable frequency. If `correctfreq` is True, invalid frequencies are adjusted
-        to valid values instead of raising an error.
+        to valid values instead of raising an error. For 'arb' and 'arb_stop' filters, a zero
+        lower pass frequency (a lowpass filter) and the lower stop frequency are used as given.
 
         The function supports multiple predefined filter types such as 'vlf', 'lfo',
         'cardiac', 'hrv_*' and custom 'arb' types. For stopband filters (e.g., 'vlf_stop'),
@@ -771,10 +813,7 @@ class NoncausalFilter:
             return arb_pass(
                 Fs,
                 data,
-                self.arb_lowerstop,
-                self.arb_lowerpass,
-                self.arb_upperpass,
-                self.arb_upperstop,
+                *self._resolvablearbfreqs(nyquistlimit, lowestfreq),
                 transferfunc=self.transferfunc,
                 butterorder=self.butterworthorder,
                 padlen=padlen,
@@ -786,10 +825,7 @@ class NoncausalFilter:
             return data - arb_pass(
                 Fs,
                 data,
-                self.arb_lowerstop,
-                self.arb_lowerpass,
-                self.arb_upperpass,
-                self.arb_upperstop,
+                *self._resolvablearbfreqs(nyquistlimit, lowestfreq),
                 transferfunc=self.transferfunc,
                 butterorder=self.butterworthorder,
                 padlen=padlen,
@@ -1388,8 +1424,9 @@ def getlptrapfftfunc(
     (100,)
     """
     transferfunc = np.ones(np.shape(inputdata), dtype="float64")
-    passbin = int((upperpass / Fs) * np.shape(transferfunc)[0])
-    cutoffbin = int((upperstop / Fs) * np.shape(transferfunc)[0])
+    numbins = np.shape(transferfunc)[0]
+    passbin = int((upperpass / Fs) * numbins)
+    cutoffbin = int((upperstop / Fs) * numbins)
     transitionlength = cutoffbin - passbin
     if debug:
         print("getlptrapfftfunc - Fs, upperpass, upperstop:", Fs, upperpass, upperstop)
@@ -1403,7 +1440,8 @@ def getlptrapfftfunc(
     if transitionlength > 0:
         transitionvector = np.arange(1.0 * transitionlength) / transitionlength
         transferfunc[passbin:cutoffbin] = 1.0 - transitionvector
-        transferfunc[-cutoffbin:-passbin] = transitionvector
+        # count from the start: passbin can be 0, and [-cutoffbin:-0] is an empty slice
+        transferfunc[numbins - cutoffbin : numbins - passbin] = transitionvector
     if cutoffbin > 0:
         transferfunc[cutoffbin:-cutoffbin] = 0.0
     return transferfunc
@@ -1492,8 +1530,9 @@ def getlptransfunc(
         if upperstop is None:
             upperstop = upperpass * 1.05
         transferfunc = np.ones(np.shape(inputdata), dtype="float64")
-        passbin = int((upperpass / Fs) * np.shape(transferfunc)[0])
-        cutoffbin = int((upperstop / Fs) * np.shape(transferfunc)[0])
+        numbins = np.shape(transferfunc)[0]
+        passbin = int((upperpass / Fs) * numbins)
+        cutoffbin = int((upperstop / Fs) * numbins)
         transitionlength = cutoffbin - passbin
         if debug:
             print("getlptrapfftfunc - Fs, upperpass, upperstop:", Fs, upperpass, upperstop)
@@ -1507,7 +1546,8 @@ def getlptransfunc(
         if transitionlength > 0:
             transitionvector = np.arange(1.0 * transitionlength) / transitionlength
             transferfunc[passbin:cutoffbin] = 1.0 - transitionvector
-            transferfunc[-cutoffbin:-passbin] = transitionvector
+            # count from the start: passbin can be 0, and [-cutoffbin:-0] is an empty slice
+            transferfunc[numbins - cutoffbin : numbins - passbin] = transitionvector
         if cutoffbin > 0:
             transferfunc[cutoffbin:-cutoffbin] = 0.0
     elif type == "brickwall":
@@ -1740,8 +1780,8 @@ def dohptransfuncfilt(
         lowerstop = lowerpass * (1.0 / 1.05)
     padinputdata = padvec(inputdata, padlen=padlen, avlen=avlen, padtype=padtype, debug=debug)
     inputdata_trans = fft.fft(padinputdata)
-    transferfunc = getlptransfunc(
-        Fs, padinputdata, upperpass=lowerstop, upperstop=lowerpass, type=type
+    transferfunc = gethptransfunc(
+        Fs, padinputdata, lowerstop=lowerstop, lowerpass=lowerpass, type=type
     )
     if debug:
         freqaxis = (
@@ -1753,7 +1793,7 @@ def dohptransfuncfilt(
         ax.set_title(f"HP Transfer function - {type}, lowerpass={lowerpass:.2f}")
         plt.plot(freqaxis, transferfunc)
         plt.show()
-    inputdata_trans *= 1.0 - transferfunc
+    inputdata_trans *= transferfunc
     return unpadvec(fft.ifft(inputdata_trans).real, padlen=padlen)
 
 
