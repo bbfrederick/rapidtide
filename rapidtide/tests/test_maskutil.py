@@ -514,6 +514,19 @@ def getregionsignal_meanscale_tests(debug: bool = False) -> None:
         f"voxels: max difference {np.max(np.abs(thesignal - expected))}"
     )
 
+    # a selected voxel with zero mean has no fractional change to give, so it is skipped
+    # rather than divided by zero
+    withzero = indata.copy()
+    withzero[1, :] = np.tile([1.0, -1.0], withzero.shape[1] // 2)
+    thesignal, dummy = tide_maskutil.getregionsignal(
+        withzero, includemask=includemask, signalgenmethod="meanscale"
+    )
+    selected = withzero[2:, :]
+    expected = np.mean(selected / np.mean(selected, axis=1)[:, None] - 1.0, axis=0)
+    expected = (expected - np.mean(expected)) / np.std(expected)
+    assert np.all(np.isfinite(thesignal)), "a zero mean voxel produced non-finite values"
+    assert np.allclose(thesignal, expected), "a zero mean voxel was not skipped"
+
 
 def getregionsignal_pca_offset_tests(debug: bool = False) -> None:
     """The pca method works on demeaned voxels, so baselines do not change the signal.
